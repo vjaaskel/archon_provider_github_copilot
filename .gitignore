@@ -1,0 +1,13 @@
+/.idea/
+/archon_copilot.iml
+
+__pycache__
+*.egg-info
+.mypy_cache
+.ruff_cache
+.venv
+.env
+.pytest_cache
+.coverage
+htmlcov/
+dist/
