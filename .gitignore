@@ -12,3 +12,6 @@ __pycache__
 htmlcov/
 dist/
 /.github/exploration/
+
+/conformance/.archon/
+/conformance/node_modules/

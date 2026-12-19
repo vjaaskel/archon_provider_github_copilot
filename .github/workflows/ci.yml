@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  python:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install 3.11
+      - run: uv sync --all-groups --python 3.11
+      - run: uv run ruff check src tests scripts
+      - run: uv run mypy src
+      - run: uv run pytest
+      - name: Generated models are up to date
+        run: |
+          uv run python scripts/regen_contract_models.py
+          git diff --exit-code src/archon_copilot/contract_models.py
+
+  conformance:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install 3.11
+      - run: uv sync --python 3.11
+      - uses: oven-sh/setup-bun@v2
+      - working-directory: conformance
+        run: |
+          bun run setup
+          bun install
+          bun test

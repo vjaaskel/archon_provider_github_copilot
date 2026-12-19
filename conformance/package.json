@@ -1,0 +1,17 @@
+{
+  "name": "archon-copilot-conformance",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "bun run setup.ts",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@archon/provider-contract": "file:.archon/packages/provider-contract",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.0.0"
+  }
+}

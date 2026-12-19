@@ -55,6 +55,7 @@ repos:
     rev: fc0f09a29bb495f4a91f00266155d6282d52485d  # frozen: v1.20.2
     hooks:
       - id: mypy
+        additional_dependencies: [ pydantic, pytest, pytest-asyncio, types-jsonschema ]
   - repo: https://github.com/adrienverge/yamllint.git
     rev: cba56bcde1fdd01c1deb3f945e69764c291a6530  # frozen: v1.38.0
     hooks:

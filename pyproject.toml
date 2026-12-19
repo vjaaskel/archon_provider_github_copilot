@@ -6,23 +6,32 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Ville Jääskeläinen", email = "ville.jaaskelainen@iki.fi" }]
-requires-python = ">=3.14"
-dependencies = []
+requires-python = ">=3.11"
+dependencies = ["github-copilot-sdk==1.0.35", "pydantic>=2.14.4"]
 
 [project.scripts]
 archon-copilot = "archon_copilot:main"
+archon-provider-github-copilot = "archon_copilot:main"
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
-dev = ["copier>=9.19.1"]
+dev = [
+  "copier>=9.19.1",
+  "datamodel-code-generator>=0.114.0",
+  "jsonschema>=4.26.0",
+  "pytest>=9.2.0",
+  "pytest-asyncio>=1.5.0",
+]
 lint = ["mypy>=2.5.0", "prek>=0.6.1", "ruff>=0.17.8"]
 
 [tool.ruff]
-target-version = "py314"
+target-version = "py311"
 line-length = 88
+src = ["src", "tests", "tests/integration"]
+extend-exclude = ["src/archon_copilot/contract_models.py"]
 
 [tool.ruff.lint]
 select = ["ALL"]
@@ -38,6 +47,10 @@ ignore = [
 ]
 unfixable = ["F401", "F841"]
 
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S603", "D", "INP001", "PLR2004"]
+"scripts/**" = ["S603", "INP001"]
+
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
@@ -45,6 +58,15 @@ convention = "google"
 ban-relative-imports = "all"
 
 [tool.mypy]
-python_version = "3.14"
+python_version = "3.11"
 strict = true
 show_column_numbers = true
+
+[[tool.mypy.overrides]]
+module = "archon_copilot.contract_models"
+ignore_errors = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

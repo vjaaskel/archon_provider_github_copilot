@@ -10,8 +10,8 @@ early-stage stub.
 ## Key libraries
 
 - Package manager: `uv` (`pyproject.toml`, `uv.lock`); build backend `uv_build`.
-- No runtime dependencies; dev group contains `copier`.
-- Virtual environment: `.venv` at repo root (CPython 3.14.2, created by uv).
+- Runtime dependencies: `pydantic`, `github-copilot-sdk` (pinned).
+- Virtual environment: `.venv` at repo root (created by uv).
   Use direct paths such as `.\.venv\Scripts\python.exe`; do not rely on shell
   activation.
 
@@ -25,12 +25,26 @@ early-stage stub.
 
 1. Do not hand-edit `.copier-answers.agent-instructions.yml` or the installed
    skills under `.agents/skills/`; they are Copier-managed.
-2. No pytest, mypy, ruff or pre-commit configuration exists yet; do not assume
-   those tools are installed in `.venv`. Add dependencies with `uv add`.
+2. Tooling lives in the `lint` and `dev` groups (`uv sync --all-groups`):
+   ruff, mypy, prek, pytest. Add dependencies with `uv add`.
 3. Every new `.py` file must start with the copyright header from
    `.mit-copyright.txt`, written as `#` comment lines (current year), followed
    by a blank line. The `insert-license` pre-commit hook enforces this and
    fails the commit when it has to add the header itself.
+4. Before finishing, run `.\.venv\Scripts\prek.exe run --all-files` and fix
+   every failure; `ruff check` and `pytest` alone are not enough. Never run
+   `ruff check --fix` without paths: scope it to `src tests scripts` so it
+   cannot rewrite Copier-managed `.agents/`.
+5. Prek-specific rules that plain ruff/pytest runs miss:
+   - markdownlint (MD060): table separator rows use `| --- | --- |`.
+   - yamllint (strict): flow lists need inner spaces, `[ a, b ]`.
+   - mypy runs in an isolated env covering `src` and `tests`; third-party
+     packages it needs go in `additional_dependencies` of the mypy hook in
+     `.pre-commit-config.yaml`. Avoid `# type: ignore` (it breaks as
+     `unused-ignore` when types resolve differently); use `Any` annotations or
+     Protocols instead.
+   - Generated `contract_models.py` is excluded from ruff and mypy; never
+     hand-edit it.
 
 ## Agent Skills
 
