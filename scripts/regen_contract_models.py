@@ -18,7 +18,7 @@ HEADER = (
 
 
 def main() -> int:
-    """Run datamodel-codegen and prepend the generated-file header."""
+    """Run datamodel-codegen and prepend the license and generated-file headers."""
     command = [
         sys.executable,
         "-m",
@@ -40,7 +40,11 @@ def main() -> int:
     ]
     subprocess.run(command, check=True, cwd=ROOT)
     text = OUTPUT.read_text(encoding="utf-8")
-    OUTPUT.write_text(HEADER + text, encoding="utf-8", newline="\n")
+    license_lines = (
+        (ROOT / ".mit-copyright.txt").read_text(encoding="utf-8").splitlines()
+    )
+    license_header = "".join(f"# {line}\n" for line in license_lines if line) + "\n"
+    OUTPUT.write_text(license_header + HEADER + text, encoding="utf-8", newline="\n")
     return 0
 
 
