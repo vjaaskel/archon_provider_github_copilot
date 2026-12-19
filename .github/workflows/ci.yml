@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+env:
+  UV_PYTHON: "3.11"
+
 jobs:
   python:
     strategy:
