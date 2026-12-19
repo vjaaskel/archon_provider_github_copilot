@@ -8,6 +8,7 @@ from typing import Any
 from archon_copilot.dispatch import Dispatcher
 from archon_copilot.framing import Message, Oversized
 from archon_copilot.logging import LogEvent, LogLevel
+from fakes import FakeFactory
 
 
 class RecordingLog:
@@ -19,7 +20,7 @@ class RecordingLog:
 
 
 async def handle(frame: Message | Oversized) -> dict[str, Any] | None:
-    response = await Dispatcher(RecordingLog()).handle(frame)
+    response = await Dispatcher(RecordingLog(), FakeFactory()).handle(frame)
     if response is None:
         return None
     decoded: dict[str, Any] = json.loads(response)

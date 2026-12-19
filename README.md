@@ -1,12 +1,26 @@
 # archon-copilot
 
 An [Archon](https://github.com/coleam00/Archon) provider plugin that runs workflow
-nodes on GitHub Copilot. This stage implements the stdio JSON-RPC handshake: the
+nodes on GitHub Copilot. It implements the stdio JSON-RPC handshake (the
 `initialize` request, error handling, `_archon/log` notifications and shutdown on stdin
-EOF. Sessions and prompts are not implemented yet.
+EOF) and credential and model discovery. Sessions and prompts are not implemented yet.
 
 The executable is `archon-provider-github-copilot` (provider id `github-copilot`).
 Supported Python: 3.11+.
+
+## Credentials and models
+
+The descriptor declares one static credential spec (`GitHub Copilot`, kinds
+`subscription` and `ambient`) listing the token variables the Copilot runtime reads:
+`COPILOT_GITHUB_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN`. A logged-in Copilot CLI also works.
+
+- `_archon/check_credential` answers `usable`, `not_connected`, `unusable` or
+  `check_failed`. A transient fault is never reported as `not_connected`.
+- `_archon/list_models` answers `models`, `not_connected`, `unsupported` or `failed`.
+- `assistantConfig.cliPath` selects the Copilot CLI executable for both methods.
+- Each request starts a short-lived runtime with a 10 s timeout. No credential is
+  stored, refreshed, logged or placed in the environment; a host-supplied token
+  reaches the SDK in memory only.
 
 ## Contract pin
 

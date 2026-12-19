@@ -22,6 +22,20 @@ def test_descriptor_identity_and_protocol() -> None:
     assert descriptor["displayName"] == "GitHub Copilot"
 
 
+def test_descriptor_declares_static_github_copilot_credential_spec() -> None:
+    credentials = build_descriptor()["credentials"]
+
+    assert credentials["kind"] == "static"
+    assert credentials["specs"] == [
+        {
+            "vendor": "github-copilot",
+            "displayName": "GitHub Copilot",
+            "kinds": ["subscription", "ambient"],
+            "envVars": ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"],
+        }
+    ]
+
+
 def test_descriptor_declares_only_honest_capabilities() -> None:
     capabilities: dict[str, Any] = build_descriptor()["capabilities"]
 

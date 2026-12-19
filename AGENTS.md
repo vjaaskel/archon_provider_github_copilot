@@ -32,7 +32,9 @@ early-stage stub.
    by a blank line. The `insert-license` pre-commit hook enforces this and
    fails the commit when it has to add the header itself.
 4. Before finishing, run `.\.venv\Scripts\prek.exe run --all-files` and fix
-   every failure; `ruff check` and `pytest` alone are not enough. Never run
+   every failure; the run must end with all hooks passing (re-run after any
+   hook auto-fixes files). Do not report work as done while prek fails.
+   `ruff check` and `pytest` alone are not enough. Never run
    `ruff check --fix` without paths: scope it to `src tests scripts` so it
    cannot rewrite Copier-managed `.agents/`.
 5. Prek-specific rules that plain ruff/pytest runs miss:

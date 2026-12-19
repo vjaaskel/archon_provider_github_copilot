@@ -7,7 +7,9 @@
 import asyncio
 import sys
 from collections.abc import Awaitable, Callable
+from typing import Any
 
+from archon_copilot.credentials import CopilotClientLike
 from archon_copilot.dispatch import Dispatcher
 from archon_copilot.framing import (
     Eof,
@@ -20,6 +22,14 @@ from archon_copilot.logging import LogEmitter
 from archon_copilot.writer import MessageWriter, StdoutWriter
 
 Handler = Callable[[Message | Oversized], Awaitable[bytes | None]]
+
+
+def create_copilot_client(*args: Any, **kwargs: Any) -> CopilotClientLike:  # noqa: ANN401
+    """Create a real SDK client; the SDK import is slow, so it is deferred."""
+    from copilot import CopilotClient  # noqa: PLC0415
+
+    client: CopilotClientLike = CopilotClient(*args, **kwargs)
+    return client
 
 
 async def serve(
@@ -43,6 +53,6 @@ async def run() -> int:
     loop = asyncio.get_running_loop()
     frames: asyncio.Queue[FrameResult] = asyncio.Queue()
     start_reader_thread(sys.stdin.buffer, loop, frames)
-    dispatcher = Dispatcher(LogEmitter(writer))
+    dispatcher = Dispatcher(LogEmitter(writer), create_copilot_client)
     await serve(frames, writer, dispatcher.handle)
     return 0

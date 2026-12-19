@@ -5,15 +5,19 @@
 """JSON-RPC routing and error mapping."""
 
 import json
-from typing import Any, Protocol
+from collections.abc import Awaitable, Callable
+from typing import Any, Protocol, TypeVar
 
-from pydantic import ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from archon_copilot.contract_models import (
+    ProviderCheckCredentialRequest,
     ProviderInitializeRequest,
+    ProviderListModelsRequest,
     ProviderRpcMessage,
     ProviderRpcMessage1,
 )
+from archon_copilot.credentials import CopilotClientFactory, check_credential
 from archon_copilot.descriptor import (
     ACP_PROTOCOL_VERSION,
     PROTOCOL,
@@ -21,11 +25,14 @@ from archon_copilot.descriptor import (
 )
 from archon_copilot.framing import Message, Oversized
 from archon_copilot.logging import LogEvent, LogLevel
+from archon_copilot.models import list_models
 
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
 METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
+
+RequestT = TypeVar("RequestT", bound=BaseModel)
 
 
 class LogSink(Protocol):
@@ -37,6 +44,18 @@ class LogSink(Protocol):
 
 class StrictInitializeRequest(ProviderInitializeRequest):
     """Initialize params that reject keys the schema does not declare."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class StrictCheckCredentialRequest(ProviderCheckCredentialRequest):
+    """Check-credential params that reject undeclared keys."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class StrictListModelsRequest(ProviderListModelsRequest):
+    """List-models params that reject undeclared keys."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -71,8 +90,9 @@ def _accept_peer_versions(params: object) -> object:
 class Dispatcher:
     """Turn one frame into at most one response line."""
 
-    def __init__(self, log: LogSink) -> None:
+    def __init__(self, log: LogSink, factory: CopilotClientFactory) -> None:
         self._log = log
+        self._factory = factory
 
     async def handle(self, frame: Message | Oversized) -> bytes | None:
         """Return the response line for ``frame``, or None for no output."""
@@ -96,9 +116,20 @@ class Dispatcher:
     async def _handle_request(
         self, request_id: object, method: str, raw: dict[str, Any]
     ) -> bytes:
-        if method != "initialize":
-            await self._log.emit(LogLevel.WARN, LogEvent.UNKNOWN_METHOD)
-            return _error(request_id, METHOD_NOT_FOUND, "Method not found")
+        if method == "initialize":
+            return await self._initialize(request_id, raw)
+        if method == "_archon/check_credential":
+            return await self._call(
+                request_id, raw, StrictCheckCredentialRequest, check_credential
+            )
+        if method == "_archon/list_models":
+            return await self._call(
+                request_id, raw, StrictListModelsRequest, list_models
+            )
+        await self._log.emit(LogLevel.WARN, LogEvent.UNKNOWN_METHOD)
+        return _error(request_id, METHOD_NOT_FOUND, "Method not found")
+
+    async def _initialize(self, request_id: object, raw: dict[str, Any]) -> bytes:
         try:
             StrictInitializeRequest.model_validate(
                 _accept_peer_versions(raw.get("params"))
@@ -109,3 +140,19 @@ class Dispatcher:
         return _encode(
             {"jsonrpc": "2.0", "id": request_id, "result": build_initialize_result()}
         )
+
+    async def _call(
+        self,
+        request_id: object,
+        raw: dict[str, Any],
+        request_model: type[RequestT],
+        handler: Callable[[RequestT, CopilotClientFactory], Awaitable[BaseModel]],
+    ) -> bytes:
+        try:
+            request = request_model.model_validate(raw.get("params", {}))
+        except ValidationError:
+            await self._log.emit(LogLevel.WARN, LogEvent.INVALID_PARAMS)
+            return _error(request_id, INVALID_PARAMS, "Invalid params")
+        response = await handler(request, self._factory)
+        result = response.model_dump(mode="json", by_alias=True, exclude_none=True)
+        return _encode({"jsonrpc": "2.0", "id": request_id, "result": result})

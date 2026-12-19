@@ -38,6 +38,13 @@ _CAPABILITIES: dict[str, Any] = {
     "containerExec": False,
 }
 
+_CREDENTIAL_SPEC: dict[str, Any] = {
+    "vendor": PROVIDER_ID,
+    "displayName": "GitHub Copilot",
+    "kinds": ["subscription", "ambient"],
+    "envVars": ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"],
+}
+
 _CONFIG_SCHEMA: dict[str, Any] = {
     "model": {"type": "string"},
     "reasoningEffort": {
@@ -69,7 +76,7 @@ def build_descriptor() -> dict[str, Any]:
             "displayName": "GitHub Copilot",
             "version": _package_version(),
             "capabilities": _CAPABILITIES,
-            "credentials": {"kind": "static", "specs": []},
+            "credentials": {"kind": "static", "specs": [_CREDENTIAL_SPEC]},
             "configSchema": _CONFIG_SCHEMA,
         }
     )

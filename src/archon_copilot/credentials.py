@@ -1,0 +1,235 @@
+# Copyright (c) 2026 Ville Jääskeläinen.
+# This file is part of the archon-copilot.
+# Licensed under the MIT License; see the repository LICENSE file.
+
+"""Credential probing against the Copilot runtime and failure classification.
+
+No credential is stored, refreshed or logged here. A host-supplied token lives
+only in the arguments of one probe and is handed to the SDK client in memory.
+"""
+
+import asyncio
+import contextlib
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any, Protocol
+
+from archon_copilot.contract_models import (
+    ProviderCheckCredentialRequest,
+    ProviderCheckCredentialResponse,
+)
+
+DEFAULT_TIMEOUT_SECONDS = 10
+METHOD_NOT_FOUND_CODE = -32601
+# Not documented by the SDK; fill in after observing a real runtime.
+AUTH_FORBIDDEN_CODES: frozenset[int] = frozenset()
+_POLICY_DISABLED = "disabled"
+
+
+class PolicyLike(Protocol):
+    """The part of an SDK model policy that this provider reads."""
+
+    @property
+    def state(self) -> str:
+        """Return ``enabled``, ``disabled`` or ``unconfigured``."""
+
+
+class ModelInfoLike(Protocol):
+    """The part of an SDK ``ModelInfo`` that this provider reads."""
+
+    @property
+    def id(self) -> str:
+        """Return the model identifier."""
+
+    @property
+    def name(self) -> str:
+        """Return the display name."""
+
+    @property
+    def policy(self) -> PolicyLike | None:
+        """Return the policy, if any."""
+
+    @property
+    def supported_reasoning_efforts(self) -> Sequence[str] | None:
+        """Return the reasoning levels, if the model has any."""
+
+
+class AuthStatusLike(Protocol):
+    """The part of an SDK auth status that this provider reads."""
+
+    @property
+    def isAuthenticated(self) -> bool:  # noqa: N802
+        """Return whether the runtime has usable authentication."""
+
+
+class CopilotClientLike(Protocol):
+    """The subset of the SDK ``CopilotClient`` that this provider uses."""
+
+    async def start(self) -> None:
+        """Start the runtime."""
+
+    async def stop(self) -> None:
+        """Stop the runtime."""
+
+    async def get_auth_status(self) -> AuthStatusLike:
+        """Return the authentication status."""
+
+    async def list_models(self) -> Sequence[ModelInfoLike]:
+        """Return the models the runtime offers."""
+
+
+class CopilotClientFactory(Protocol):
+    """Builds a client from ``CopilotClient`` constructor keyword arguments."""
+
+    def __call__(self, *args: Any, **kwargs: Any) -> CopilotClientLike:  # noqa: ANN401
+        """Return a new, not yet started client."""
+
+
+class FailureClass(StrEnum):
+    """Why a probe did not produce a usable answer."""
+
+    NOT_CONNECTED = "not_connected"
+    UNUSABLE = "unusable"
+    TRANSIENT = "transient"
+    UNSUPPORTED = "unsupported"
+
+
+@dataclass(frozen=True)
+class AuthProbe:
+    """Outcome of one successful runtime interaction."""
+
+    is_authenticated: bool
+    models: Sequence[ModelInfoLike]
+
+
+_PHRASES: dict[FailureClass, str] = {
+    FailureClass.NOT_CONNECTED: "The Copilot runtime is not authenticated",
+    FailureClass.UNUSABLE: "Authenticated, but no usable Copilot models are available",
+    FailureClass.TRANSIENT: "The Copilot runtime check failed",
+    FailureClass.UNSUPPORTED: "The Copilot runtime does not support this request",
+}
+
+
+def _find_rpc_code(exc: BaseException) -> int | None:
+    # The SDK import is slow; defer it so the handshake starts quickly.
+    from copilot._jsonrpc import JsonRpcError  # noqa: PLC0415
+
+    return exc.code if isinstance(exc, JsonRpcError) else None
+
+
+def classify_exception(exc: BaseException) -> FailureClass:
+    """Classify ``exc`` from its type and JSON-RPC code only, never its text."""
+    code = _find_rpc_code(exc)
+    if code is None:
+        return FailureClass.TRANSIENT
+    if code == METHOD_NOT_FOUND_CODE:
+        return FailureClass.UNSUPPORTED
+    if code in AUTH_FORBIDDEN_CODES:
+        return FailureClass.UNUSABLE
+    return FailureClass.TRANSIENT
+
+
+def describe_failure(failure: FailureClass, exc: BaseException | None = None) -> str:
+    """Return a fixed, credential-free phrase, plus exception type and code."""
+    phrase = _PHRASES[failure]
+    if exc is None:
+        return phrase
+    detail = type(exc).__name__
+    code = _find_rpc_code(exc)
+    if code is not None:
+        detail = f"{detail}, code {code}"
+    return f"{phrase} ({detail})"
+
+
+def build_client(
+    factory: CopilotClientFactory,
+    cli_path: str | None,
+    github_token: str | None,
+    env: Mapping[str, str] | None,
+) -> CopilotClientLike:
+    """Create a client; the token goes only to ``github_token``, never ``env``."""
+    options: dict[str, Any] = {}
+    if cli_path:
+        from copilot import StdioRuntimeConnection  # noqa: PLC0415
+
+        options["connection"] = StdioRuntimeConnection(path=cli_path)
+    if github_token:
+        options["github_token"] = github_token
+    else:
+        options["use_logged_in_user"] = True
+    if env:
+        options["env"] = dict(env)
+    return factory(**options)
+
+
+async def probe_client(
+    factory: CopilotClientFactory,
+    *,
+    cli_path: str | None = None,
+    github_token: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> AuthProbe:
+    """Ask the runtime for auth status and models, bounded by a timeout.
+
+    The client is always stopped. Failures propagate for classification.
+    """
+    client = build_client(factory, cli_path, github_token, env)
+    try:
+        async with asyncio.timeout(DEFAULT_TIMEOUT_SECONDS):
+            await client.start()
+            status = await client.get_auth_status()
+            if not status.isAuthenticated:
+                return AuthProbe(is_authenticated=False, models=())
+            return AuthProbe(is_authenticated=True, models=await client.list_models())
+    finally:
+        with contextlib.suppress(Exception):
+            async with asyncio.timeout(DEFAULT_TIMEOUT_SECONDS):
+                await client.stop()
+
+
+def is_enabled(model: ModelInfoLike) -> bool:
+    """Return whether policy leaves ``model`` available."""
+    return model.policy is None or model.policy.state != _POLICY_DISABLED
+
+
+def read_cli_path(assistant_config: Mapping[str, Any] | None) -> str | None:
+    """Return ``assistantConfig.cliPath`` when it is a non-empty string."""
+    if not assistant_config:
+        return None
+    value = assistant_config.get("cliPath")
+    path = getattr(value, "root", value)
+    return path if isinstance(path, str) and path else None
+
+
+def _status(state: str, evidence: str | None = None) -> ProviderCheckCredentialResponse:
+    payload: dict[str, Any] = {"state": state, "source": "native"}
+    if evidence is not None:
+        payload["evidence"] = evidence
+    return ProviderCheckCredentialResponse.model_validate(payload)
+
+
+def _failure_status(exc: BaseException) -> ProviderCheckCredentialResponse:
+    failure = classify_exception(exc)
+    state = "unusable" if failure is FailureClass.UNUSABLE else "check_failed"
+    return _status(state, describe_failure(failure, exc))
+
+
+async def check_credential(
+    request: ProviderCheckCredentialRequest, factory: CopilotClientFactory
+) -> ProviderCheckCredentialResponse:
+    """Report whether the Copilot runtime is ready for use."""
+    try:
+        probe = await probe_client(
+            factory,
+            cli_path=read_cli_path(request.assistantConfig),
+            env=request.env,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return _failure_status(exc)
+
+    if not probe.is_authenticated:
+        return _status("not_connected")
+    if not any(is_enabled(model) for model in probe.models):
+        return _status("unusable", describe_failure(FailureClass.UNUSABLE))
+    return _status("usable")
