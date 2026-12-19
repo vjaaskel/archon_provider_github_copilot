@@ -54,6 +54,7 @@ early-stage stub.
 - When writing acceptance criteria for a ticket, load `nls-acceptance-criteria`.
 - When verifying an implementation against acceptance criteria, load `nls-verify-criteria`.
 - When writing a PR description or change summary, load `nls-change-summary`.
+- When asked to fix CI or a failing workflow, load `fix-ci` (never commit).
 - When asked for a security review, load `nls-security-review`.
 - When asked to audit or refresh AI instructions or documentation, load `nls-ai-housekeeping`.
 
