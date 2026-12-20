@@ -17,7 +17,7 @@ PROTOCOL = 8
 ACP_PROTOCOL_VERSION = 1
 
 _CAPABILITIES: dict[str, Any] = {
-    "backgroundWork": "none",
+    "backgroundWork": "unobserved",
     "sessionResume": False,
     "mcp": False,
     "hooks": False,
@@ -27,10 +27,12 @@ _CAPABILITIES: dict[str, Any] = {
     "toolRestrictions": False,
     "structuredOutput": "best-effort",
     "requiresAllPropertiesRequired": False,
-    "envInjection": False,
+    "envInjection": True,
     "costControl": False,
     "costReporting": False,
-    "effortControl": False,
+    "effortControl": True,
+    "stopReasonReporting": True,
+    "resolvedModelReporting": True,
     "fallbackModel": False,
     "sandbox": False,
     "settingSources": False,

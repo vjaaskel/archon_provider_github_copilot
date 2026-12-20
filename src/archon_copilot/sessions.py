@@ -1,0 +1,289 @@
+# Copyright (c) 2026 Ville Jääskeläinen.
+# This file is part of the archon-copilot.
+# Licensed under the MIT License; see the repository LICENSE file.
+
+"""Archon sessions, streaming turns and cancellation over Copilot sessions."""
+
+import asyncio
+import contextlib
+import json
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from typing import Any
+
+from archon_copilot.contract_models import (
+    ProviderChunkNotification,
+    ProviderEvent,
+    ProviderNewSessionRequest,
+    ProviderNewSessionResponse,
+    ProviderPromptRequest,
+    ProviderPromptResponse,
+    ProviderSettled,
+    UserCredentials,
+)
+from archon_copilot.credentials import (
+    CopilotClientFactory,
+    CopilotClientLike,
+    SessionLike,
+    build_client,
+    read_cli_path,
+    read_config_str,
+)
+from archon_copilot.events import Chunk, Kind, event_kind
+from archon_copilot.permissions import make_permission_handler
+from archon_copilot.procs import runtime_pid, terminate_descendants
+from archon_copilot.turn import Turn
+from archon_copilot.writer import MessageWriter
+
+VENDOR = "github-copilot"
+CANCEL_TIMEOUT_SECONDS = 1.5
+STOP_TIMEOUT_SECONDS = 3.0
+VALID_EFFORTS = frozenset({"low", "medium", "high", "xhigh"})
+
+# Queued to wake a turn that is waiting for an event so it can notice a cancel.
+_WAKE = object()
+
+
+class UnknownSessionError(LookupError):
+    """The session id is not one this provider created."""
+
+
+class SessionBusyError(RuntimeError):
+    """A prompt arrived while the session still had a turn running."""
+
+
+class SessionCreateError(RuntimeError):
+    """The Copilot session could not be created."""
+
+
+@dataclass
+class SessionRecord:
+    """One Archon session and the single Copilot session behind it."""
+
+    session_id: str
+    client: CopilotClientLike
+    session: SessionLike
+    cwd: str
+    model: str | None
+    reasoning_effort: str | None
+    active_turn: Turn | None = None
+
+
+class SessionRegistry:
+    """In-memory sessions by id; unknown ids are protocol errors."""
+
+    def __init__(self) -> None:
+        self._records: dict[str, SessionRecord] = {}
+
+    def add(self, record: SessionRecord) -> None:
+        """Register ``record``."""
+        self._records[record.session_id] = record
+
+    def find(self, session_id: str) -> SessionRecord | None:
+        """Return the record for ``session_id``, or None."""
+        return self._records.get(session_id)
+
+    def get(self, session_id: str) -> SessionRecord:
+        """Return the record for ``session_id`` or raise ``UnknownSessionError``."""
+        record = self._records.get(session_id)
+        if record is None:
+            raise UnknownSessionError
+        return record
+
+    def remove(self, session_id: str) -> None:
+        """Forget ``session_id`` if it is registered."""
+        self._records.pop(session_id, None)
+
+    def all(self) -> list[SessionRecord]:
+        """Return every registered record."""
+        return list(self._records.values())
+
+
+def _host_token(credentials: Iterable[Any] | None) -> str | None:
+    for credential in credentials or []:
+        if isinstance(credential, UserCredentials) and credential.vendor == VENDOR:
+            return credential.key
+    return None
+
+
+def _system_text(system_prompt: str | list[str] | None, append: str | None) -> str:
+    parts = [system_prompt] if isinstance(system_prompt, str) else system_prompt or []
+    return "\n\n".join(part for part in (*parts, append) if part)
+
+
+def _first(*values: str | None) -> str | None:
+    return next((value for value in values if value), None)
+
+
+class SessionManager:
+    """Create sessions, run and cancel turns, and stream chunks to the host."""
+
+    def __init__(
+        self,
+        factory: CopilotClientFactory,
+        writer: MessageWriter,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._factory = factory
+        self._writer = writer
+        self._clock = clock
+        self._registry = SessionRegistry()
+
+    async def create_session(
+        self, request: ProviderNewSessionRequest
+    ) -> ProviderNewSessionResponse:
+        """Open a Copilot session for ``request``; never replaces the system message."""
+        asked = request.field_meta.archon.request
+        node, assistant = asked.nodeConfig, asked.assistantConfig
+        model = _first(
+            asked.model,
+            read_config_str(node, "model"),
+            read_config_str(assistant, "model"),
+        )
+        effort = _first(
+            read_config_str(node, "reasoningEffort"),
+            read_config_str(assistant, "reasoningEffort"),
+        )
+        if effort not in VALID_EFFORTS:
+            effort = None
+        system = _system_text(asked.systemPrompt, asked.appendSystemPrompt)
+        client = build_client(
+            self._factory,
+            read_cli_path(assistant),
+            _host_token(asked.userCredentials),
+            asked.env,
+        )
+        try:
+            await client.start()
+            session = await client.create_session(
+                working_directory=request.cwd,
+                model=model,
+                reasoning_effort=effort,
+                streaming=True,
+                system_message={"mode": "append", "content": system}
+                if system
+                else None,
+                on_permission_request=make_permission_handler(request.cwd),
+            )
+        except Exception as error:
+            with contextlib.suppress(Exception):
+                await client.force_stop()
+            raise SessionCreateError from error
+        self._registry.add(
+            SessionRecord(
+                session.session_id, client, session, request.cwd, model, effort
+            )
+        )
+        return ProviderNewSessionResponse(sessionId=session.session_id)
+
+    async def run_turn(self, request: ProviderPromptRequest) -> ProviderPromptResponse:
+        """Run one prompt to its result; returns how the turn stopped."""
+        record = self._registry.get(request.sessionId)
+        if record.active_turn is not None:
+            raise SessionBusyError
+        turn = Turn(record.session_id)
+        record.active_turn = turn
+        loop = asyncio.get_running_loop()
+
+        def on_event(event: Any) -> None:  # noqa: ANN401
+            with contextlib.suppress(RuntimeError):  # loop already closed
+                loop.call_soon_threadsafe(turn.inbox.put_nowait, event)
+
+        unsubscribe = record.session.on(on_event)
+        try:
+            await self._drive(record, turn, request.prompt[0].text)
+        finally:
+            unsubscribe()
+            turn.done = True
+            record.active_turn = None
+            turn.finished.set()
+        return ProviderPromptResponse(stopReason=turn.stop_reason)
+
+    async def cancel_turn(self, session_id: str) -> None:
+        """Cancel the running turn of ``session_id``; a no-op when there is none."""
+        record = self._registry.find(session_id)
+        turn = record.active_turn if record else None
+        if record is None or turn is None or turn.done or turn.cancelled:
+            return
+        turn.cancelled = True
+        turn.inbox.put_nowait(_WAKE)
+        await asyncio.gather(self._abort(record), self._stop_descendants(record))
+
+    async def shutdown(self) -> None:
+        """Cancel running turns, wait for them to end, then stop every runtime."""
+        records = self._registry.all()
+        for record in records:
+            turn = record.active_turn
+            await self.cancel_turn(record.session_id)
+            if turn is not None:
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(STOP_TIMEOUT_SECONDS):
+                        await turn.finished.wait()
+        for record in records:
+            self._registry.remove(record.session_id)
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(STOP_TIMEOUT_SECONDS):
+                    await record.client.stop()
+
+    async def _drive(self, record: SessionRecord, turn: Turn, prompt: str) -> None:
+        try:
+            await record.session.send(prompt)
+        except Exception:  # noqa: BLE001
+            turn.errored = not turn.cancelled
+        else:
+            await self._consume(turn)
+        if turn.cancelled:
+            status = "cancelled"
+        elif turn.errored:
+            status = "failed"
+        else:
+            status = "completed"
+        await self._emit_all(turn.session_id, turn.close_open_tools(status))
+        await self._emit(turn.session_id, turn.build_result())
+        if turn.should_settle(self._clock()):
+            await self._emit(turn.session_id, ProviderSettled(type="settled"))
+
+    async def _consume(self, turn: Turn) -> None:
+        while not turn.cancelled:
+            event = await turn.inbox.get()
+            if event is _WAKE:
+                continue
+            if event_kind(event) is Kind.IDLE:
+                return
+            await self._emit_all(turn.session_id, turn.process(event, self._clock()))
+            if turn.errored:
+                return
+
+    async def _abort(self, record: SessionRecord) -> None:
+        with contextlib.suppress(Exception):
+            async with asyncio.timeout(CANCEL_TIMEOUT_SECONDS):
+                await record.session.abort()
+
+    async def _stop_descendants(self, record: SessionRecord) -> None:
+        pid = runtime_pid(record.client)
+        with contextlib.suppress(Exception):
+            if pid is not None:
+                await asyncio.to_thread(terminate_descendants, pid)
+                return
+            # Without a runtime pid the tool processes cannot be found, so the
+            # runtime itself is stopped and the session is no longer usable.
+            self._registry.remove(record.session_id)
+            await record.client.force_stop()
+
+    async def _emit_all(self, session_id: str, chunks: Iterable[ProviderEvent]) -> None:
+        for chunk in chunks:
+            await self._emit(session_id, chunk)
+
+    async def _emit(self, session_id: str, chunk: Chunk) -> None:
+        body = chunk.model_dump(mode="json", by_alias=True, exclude_none=True)
+        # Validates the notification against the contract before it is sent.
+        ProviderChunkNotification.model_validate(
+            {"sessionId": session_id, "chunk": body}
+        )
+        message = {
+            "jsonrpc": "2.0",
+            "method": "_archon/chunk",
+            "params": {"sessionId": session_id, "chunk": body},
+        }
+        await self._writer.write(json.dumps(message).encode("utf-8"))

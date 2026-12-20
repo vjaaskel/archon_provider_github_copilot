@@ -10,7 +10,7 @@ only in the arguments of one probe and is handed to the SDK client in memory.
 
 import asyncio
 import contextlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol
@@ -63,6 +63,26 @@ class AuthStatusLike(Protocol):
         """Return whether the runtime has usable authentication."""
 
 
+class SessionLike(Protocol):
+    """The subset of the SDK ``CopilotSession`` that this provider uses."""
+
+    @property
+    def session_id(self) -> str:
+        """Return the Copilot session id."""
+
+    def on(self, handler: Callable[[Any], None]) -> Callable[[], None]:
+        """Subscribe to session events; return the unsubscribe function."""
+
+    async def send(self, prompt: str) -> str:
+        """Start a turn without waiting for it to finish."""
+
+    async def abort(self) -> None:
+        """Abort the turn in progress."""
+
+    async def disconnect(self) -> None:
+        """Release the session."""
+
+
 class CopilotClientLike(Protocol):
     """The subset of the SDK ``CopilotClient`` that this provider uses."""
 
@@ -71,6 +91,21 @@ class CopilotClientLike(Protocol):
 
     async def stop(self) -> None:
         """Stop the runtime."""
+
+    async def force_stop(self) -> None:
+        """Stop the runtime without waiting for a graceful exit."""
+
+    async def create_session(  # noqa: PLR0913
+        self,
+        *,
+        on_permission_request: Any,  # noqa: ANN401
+        model: Any = None,  # noqa: ANN401
+        reasoning_effort: Any = None,  # noqa: ANN401
+        system_message: Any = None,  # noqa: ANN401
+        working_directory: Any = None,  # noqa: ANN401
+        streaming: Any = None,  # noqa: ANN401
+    ) -> SessionLike:
+        """Create a conversation session."""
 
     async def get_auth_status(self) -> AuthStatusLike:
         """Return the authentication status."""
@@ -193,13 +228,18 @@ def is_enabled(model: ModelInfoLike) -> bool:
     return model.policy is None or model.policy.state != _POLICY_DISABLED
 
 
+def read_config_str(config: Mapping[str, Any] | None, key: str) -> str | None:
+    """Return ``config[key]`` when it is a non-empty string."""
+    if not config:
+        return None
+    value = config.get(key)
+    text = getattr(value, "root", value)
+    return text if isinstance(text, str) and text else None
+
+
 def read_cli_path(assistant_config: Mapping[str, Any] | None) -> str | None:
     """Return ``assistantConfig.cliPath`` when it is a non-empty string."""
-    if not assistant_config:
-        return None
-    value = assistant_config.get("cliPath")
-    path = getattr(value, "root", value)
-    return path if isinstance(path, str) and path else None
+    return read_config_str(assistant_config, "cliPath")
 
 
 def _status(state: str, evidence: str | None = None) -> ProviderCheckCredentialResponse:

@@ -45,6 +45,21 @@ def test_descriptor_declares_only_honest_capabilities() -> None:
     assert capabilities["structuredOutput"] in {"best-effort", False}
 
 
+def test_descriptor_declares_enforced_turn_capabilities() -> None:
+    capabilities: dict[str, Any] = build_descriptor()["capabilities"]
+
+    assert capabilities["backgroundWork"] == "unobserved"
+    for name in (
+        "envInjection",
+        "effortControl",
+        "stopReasonReporting",
+        "resolvedModelReporting",
+    ):
+        assert capabilities[name] is True
+    for name in ("sessionResume", "agents", "toolRestrictions", "nativeTools"):
+        assert capabilities[name] is False
+
+
 def test_descriptor_config_schema_properties() -> None:
     config_schema = build_descriptor()["configSchema"]
 

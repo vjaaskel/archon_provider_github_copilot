@@ -10,7 +10,7 @@ from test_initialize import initialize_request
 def test_unknown_method_returns_32601(spawn_provider: SpawnProvider) -> None:
     provider = spawn_provider()
 
-    provider.send({"jsonrpc": "2.0", "id": 3, "method": "session/new", "params": {}})
+    provider.send({"jsonrpc": "2.0", "id": 3, "method": "session/load", "params": {}})
     response = provider.read_message()
 
     assert response["id"] == 3
@@ -20,7 +20,7 @@ def test_unknown_method_returns_32601(spawn_provider: SpawnProvider) -> None:
 def test_request_before_initialize_returns_32601(spawn_provider: SpawnProvider) -> None:
     provider = spawn_provider()
 
-    provider.send({"jsonrpc": "2.0", "id": 1, "method": "session/prompt"})
+    provider.send({"jsonrpc": "2.0", "id": 1, "method": "session/load"})
 
     assert provider.read_message()["error"]["code"] == -32601
 

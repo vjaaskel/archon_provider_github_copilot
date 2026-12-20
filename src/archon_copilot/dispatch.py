@@ -5,17 +5,22 @@
 """JSON-RPC routing and error mapping."""
 
 import json
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol, TypeVar
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from archon_copilot.contract_models import (
+    ProviderCancelNotification,
     ProviderCheckCredentialRequest,
     ProviderInitializeRequest,
     ProviderListModelsRequest,
+    ProviderNewSessionRequest,
+    ProviderPromptRequest,
     ProviderRpcMessage,
     ProviderRpcMessage1,
+    ProviderRpcMessage2,
 )
 from archon_copilot.credentials import CopilotClientFactory, check_credential
 from archon_copilot.descriptor import (
@@ -26,13 +31,28 @@ from archon_copilot.descriptor import (
 from archon_copilot.framing import Message, Oversized
 from archon_copilot.logging import LogEvent, LogLevel
 from archon_copilot.models import list_models
+from archon_copilot.sessions import (
+    SessionBusyError,
+    SessionCreateError,
+    SessionManager,
+    UnknownSessionError,
+)
+from archon_copilot.writer import MessageWriter
 
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
 METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
+INTERNAL_ERROR = -32603
 
 RequestT = TypeVar("RequestT", bound=BaseModel)
+
+
+class DiscardWriter:
+    """Writer used when no protocol stream is attached; drops every message."""
+
+    async def write(self, message: bytes) -> None:
+        """Drop ``message``."""
 
 
 class LogSink(Protocol):
@@ -90,9 +110,20 @@ def _accept_peer_versions(params: object) -> object:
 class Dispatcher:
     """Turn one frame into at most one response line."""
 
-    def __init__(self, log: LogSink, factory: CopilotClientFactory) -> None:
+    def __init__(
+        self,
+        log: LogSink,
+        factory: CopilotClientFactory,
+        writer: MessageWriter | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._log = log
         self._factory = factory
+        self._sessions = SessionManager(factory, writer or DiscardWriter(), clock)
+
+    async def shutdown(self) -> None:
+        """Cancel running turns and stop every Copilot runtime."""
+        await self._sessions.shutdown()
 
     async def handle(self, frame: Message | Oversized) -> bytes | None:
         """Return the response line for ``frame``, or None for no output."""
@@ -110,8 +141,23 @@ class Dispatcher:
             await self._log.emit(LogLevel.WARN, LogEvent.INVALID_REQUEST)
             return _error(None, INVALID_REQUEST, "Invalid request")
         if isinstance(envelope, ProviderRpcMessage1):
-            return await self._handle_request(raw["id"], envelope.method, raw)
-        return None  # notifications and host responses need no reply
+            try:
+                return await self._handle_request(raw["id"], envelope.method, raw)
+            except Exception:  # noqa: BLE001
+                return _error(raw["id"], INTERNAL_ERROR, "Internal error")
+        if isinstance(envelope, ProviderRpcMessage2):
+            await self._handle_notification(envelope.method, raw)
+        return None  # host responses need no reply
+
+    async def _handle_notification(self, method: str, raw: dict[str, Any]) -> None:
+        if method != "session/cancel":
+            return
+        try:
+            cancel = ProviderCancelNotification.model_validate(raw.get("params"))
+        except ValidationError:
+            await self._log.emit(LogLevel.WARN, LogEvent.INVALID_PARAMS)
+            return
+        await self._sessions.cancel_turn(cancel.sessionId)
 
     async def _handle_request(
         self, request_id: object, method: str, raw: dict[str, Any]
@@ -126,8 +172,44 @@ class Dispatcher:
             return await self._call(
                 request_id, raw, StrictListModelsRequest, list_models
             )
+        if method == "session/new":
+            return await self._session_call(
+                request_id,
+                raw,
+                ProviderNewSessionRequest,
+                self._sessions.create_session,
+            )
+        if method == "session/prompt":
+            return await self._session_call(
+                request_id, raw, ProviderPromptRequest, self._sessions.run_turn
+            )
         await self._log.emit(LogLevel.WARN, LogEvent.UNKNOWN_METHOD)
         return _error(request_id, METHOD_NOT_FOUND, "Method not found")
+
+    async def _session_call(
+        self,
+        request_id: object,
+        raw: dict[str, Any],
+        request_model: type[RequestT],
+        handler: Callable[[RequestT], Awaitable[BaseModel]],
+    ) -> bytes:
+        try:
+            request = request_model.model_validate(raw.get("params"))
+        except ValidationError:
+            await self._log.emit(LogLevel.WARN, LogEvent.INVALID_PARAMS)
+            return _error(request_id, INVALID_PARAMS, "Invalid params")
+        try:
+            response = await handler(request)
+        except UnknownSessionError:
+            await self._log.emit(LogLevel.WARN, LogEvent.INVALID_PARAMS)
+            return _error(request_id, INVALID_PARAMS, "Unknown session")
+        except SessionBusyError:
+            await self._log.emit(LogLevel.WARN, LogEvent.INVALID_PARAMS)
+            return _error(request_id, INVALID_PARAMS, "Session already has a turn")
+        except SessionCreateError:
+            return _error(request_id, INTERNAL_ERROR, "Could not create the session")
+        result = response.model_dump(mode="json", by_alias=True, exclude_none=True)
+        return _encode({"jsonrpc": "2.0", "id": request_id, "result": result})
 
     async def _initialize(self, request_id: object, raw: dict[str, Any]) -> bytes:
         try:

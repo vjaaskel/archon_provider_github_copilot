@@ -3,9 +3,14 @@
 # Licensed under the MIT License; see the repository LICENSE file.
 
 import asyncio
-from collections.abc import Sequence
+import json
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
+
+from archon_copilot.dispatch import Dispatcher
+from archon_copilot.framing import Message
 
 
 @dataclass
@@ -27,6 +32,110 @@ class FakeAuthStatus:
 
 
 @dataclass
+class FakeEvent:
+    """A recorded SDK session event: ``type`` is the event type string.
+
+    Attribute names below were read from the pinned SDK (1.0.35,
+    ``copilot/generated/session_events.py``):
+    - ``assistant.message_delta`` / ``assistant.reasoning_delta``: ``delta_content``
+    - ``tool.execution_start``: ``tool_call_id``, ``tool_name``
+    - ``tool.execution_progress``: ``tool_call_id``, ``progress_message``
+    - ``tool.execution_partial_result``: ``tool_call_id``, ``partial_output``
+    - ``tool.execution_complete``: ``tool_call_id``, ``success``, ``result.content``
+    - ``subagent.*``: ``tool_call_id``, ``agent_name``, ``agent_description``
+    - ``session.warning``: ``warning_type``, ``message``; ``session.error``:
+      ``error_type``, ``message``; ``session.idle`` has no fields.
+    The runtime pid is the private ``CopilotClient._cli_process.pid``.
+    """
+
+    type: str
+    data: Any = field(default_factory=SimpleNamespace)
+
+
+def event(kind: str, **data: Any) -> FakeEvent:  # noqa: ANN401
+    return FakeEvent(kind, SimpleNamespace(**data))
+
+
+def delta(text: str) -> FakeEvent:
+    return event("assistant.message_delta", delta_content=text)
+
+
+def thought(text: str) -> FakeEvent:
+    return event("assistant.reasoning_delta", delta_content=text)
+
+
+def tool_start(call_id: str, name: str = "bash") -> FakeEvent:
+    return event("tool.execution_start", tool_call_id=call_id, tool_name=name)
+
+
+def tool_progress(call_id: str) -> FakeEvent:
+    return event("tool.execution_progress", tool_call_id=call_id, progress_message="x")
+
+
+def tool_output(call_id: str) -> FakeEvent:
+    return event(
+        "tool.execution_partial_result", tool_call_id=call_id, partial_output="x"
+    )
+
+
+def tool_complete(
+    call_id: str, *, success: bool = True, content: str = ""
+) -> FakeEvent:
+    result = SimpleNamespace(content=content) if content else None
+    return event(
+        "tool.execution_complete", tool_call_id=call_id, success=success, result=result
+    )
+
+
+def idle() -> FakeEvent:
+    return event("session.idle")
+
+
+def error(message: str = "boom") -> FakeEvent:
+    return event("session.error", error_type="query", message=message)
+
+
+@dataclass
+class FakeSession:
+    """Scripted stand-in for the SDK session: replays events when ``send`` runs."""
+
+    session_id: str = "copilot-session-1"
+    script: list[FakeEvent] = field(default_factory=lambda: [delta("hi"), idle()])
+    on_send: Callable[["FakeSession"], Awaitable[None]] | None = None
+    send_error: BaseException | None = None
+    prompts: list[str] = field(default_factory=list)
+    abort_calls: int = 0
+    handlers: list[Callable[[Any], None]] = field(default_factory=list)
+
+    def on(self, handler: Callable[[Any], None]) -> Callable[[], None]:
+        self.handlers.append(handler)
+        return lambda: (
+            self.handlers.remove(handler) if handler in self.handlers else None
+        )
+
+    def emit(self, *events: FakeEvent) -> None:
+        for item in events:
+            for handler in list(self.handlers):
+                handler(item)
+
+    async def send(self, prompt: str) -> str:
+        self.prompts.append(prompt)
+        if self.send_error is not None:
+            raise self.send_error
+        if self.on_send is not None:
+            await self.on_send(self)
+        else:
+            self.emit(*self.script)
+        return "message-id"
+
+    async def abort(self) -> None:
+        self.abort_calls += 1
+
+    async def disconnect(self) -> None:
+        return None
+
+
+@dataclass
 class FakeClient:
     """Configurable stand-in for the SDK client."""
 
@@ -37,6 +146,17 @@ class FakeClient:
     models_error: BaseException | None = None
     hang_on_start: bool = False
     stop_calls: int = 0
+    force_stop_calls: int = 0
+    session: FakeSession = field(default_factory=FakeSession)
+    create_error: BaseException | None = None
+    create_calls: list[dict[str, Any]] = field(default_factory=list)
+    runtime_pid: int | None = None
+
+    @property
+    def _cli_process(self) -> SimpleNamespace | None:
+        return (
+            None if self.runtime_pid is None else SimpleNamespace(pid=self.runtime_pid)
+        )
 
     async def start(self) -> None:
         if self.hang_on_start:
@@ -46,6 +166,33 @@ class FakeClient:
 
     async def stop(self) -> None:
         self.stop_calls += 1
+
+    async def force_stop(self) -> None:
+        self.force_stop_calls += 1
+
+    async def create_session(  # noqa: PLR0913
+        self,
+        *,
+        on_permission_request: Any,  # noqa: ANN401
+        model: Any = None,  # noqa: ANN401
+        reasoning_effort: Any = None,  # noqa: ANN401
+        system_message: Any = None,  # noqa: ANN401
+        working_directory: Any = None,  # noqa: ANN401
+        streaming: Any = None,  # noqa: ANN401
+    ) -> FakeSession:
+        if self.create_error is not None:
+            raise self.create_error
+        self.create_calls.append(
+            {
+                "on_permission_request": on_permission_request,
+                "model": model,
+                "reasoning_effort": reasoning_effort,
+                "system_message": system_message,
+                "working_directory": working_directory,
+                "streaming": streaming,
+            }
+        )
+        return self.session
 
     async def get_auth_status(self) -> FakeAuthStatus:
         if self.auth_error is not None:
@@ -71,3 +218,90 @@ class FakeFactory:
         if self.create_error is not None:
             raise self.create_error
         return self.client
+
+
+class RecordingWriter:
+    """Collects every message the provider writes."""
+
+    def __init__(self) -> None:
+        self.messages: list[dict[str, Any]] = []
+
+    async def write(self, message: bytes) -> None:
+        self.messages.append(json.loads(message))
+
+    def chunks(self) -> list[dict[str, Any]]:
+        return [
+            m["params"]["chunk"]
+            for m in self.messages
+            if m["method"] == "_archon/chunk"
+        ]
+
+    def chunk_types(self) -> list[str]:
+        return [chunk["type"] for chunk in self.chunks()]
+
+
+def new_session_params(cwd: str = "/work", **request: Any) -> dict[str, Any]:  # noqa: ANN401
+    return {
+        "cwd": cwd,
+        "mcpServers": [],
+        "_meta": {"archon": {"request": {"prompt": "unused", "cwd": cwd, **request}}},
+    }
+
+
+def prompt_params(session_id: str, text: str = "do it") -> dict[str, Any]:
+    return {"sessionId": session_id, "prompt": [{"type": "text", "text": text}]}
+
+
+class SilentLog:
+    async def emit(self, level: Any, event: Any) -> None:  # noqa: ANN401, ARG002
+        return None
+
+
+class Harness:
+    """A dispatcher wired to a fake client and a recording writer."""
+
+    def __init__(
+        self,
+        session: FakeSession | None = None,
+        client: FakeClient | None = None,
+        clock: Callable[[], float] = lambda: 0.0,
+    ) -> None:
+        self.client = client or FakeClient()
+        if session is not None:
+            self.client.session = session
+        self.factory = FakeFactory(self.client)
+        self.writer = RecordingWriter()
+        self.dispatcher = Dispatcher(SilentLog(), self.factory, self.writer, clock)
+
+    async def call(
+        self,
+        method: str,
+        params: Any,  # noqa: ANN401
+        request_id: int = 1,
+    ) -> dict[str, Any]:
+        frame = Message(
+            json.dumps(
+                {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+            ).encode()
+        )
+        response = await self.dispatcher.handle(frame)
+        assert response is not None
+        decoded: dict[str, Any] = json.loads(response)
+        return decoded
+
+    async def cancel(self, session_id: str) -> None:
+        frame = Message(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "session/cancel",
+                    "params": {"sessionId": session_id},
+                }
+            ).encode()
+        )
+        assert await self.dispatcher.handle(frame) is None
+
+    async def new_session(self, **request: Any) -> str:  # noqa: ANN401
+        response = await self.call("session/new", new_session_params(**request))
+        session_id: str = response["result"]["sessionId"]
+        return session_id

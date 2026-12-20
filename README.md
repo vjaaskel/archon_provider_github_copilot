@@ -3,7 +3,7 @@
 An [Archon](https://github.com/coleam00/Archon) provider plugin that runs workflow
 nodes on GitHub Copilot. It implements the stdio JSON-RPC handshake (the
 `initialize` request, error handling, `_archon/log` notifications and shutdown on stdin
-EOF) and credential and model discovery. Sessions and prompts are not implemented yet.
+EOF), credential and model discovery, and sessions with streamed turns and cancellation.
 
 The executable is `archon-provider-github-copilot` (provider id `github-copilot`).
 Supported Python: 3.11+.
@@ -21,6 +21,19 @@ The descriptor declares one static credential spec (`GitHub Copilot`, kinds
 - Each request starts a short-lived runtime with a 10 s timeout. No credential is
   stored, refreshed, logged or placed in the environment; a host-supplied token
   reaches the SDK in memory only.
+
+## Sessions and turns
+
+- `session/new` starts a Copilot runtime and session (model, reasoning effort, appended
+  system prompt, working directory and host token come from the request).
+- `session/prompt` streams `_archon/chunk` notifications (message and thought chunks,
+  tool calls and their closing updates, heartbeats, compaction, warnings), then one
+  `result` and, unless shell output is still recent, `settled`. It answers with a
+  `stopReason`. One turn runs per session at a time.
+- `session/cancel` (a notification) aborts the turn, closes open tool calls as
+  `cancelled`, kills processes spawned by tools and ends the turn with `cancelled`.
+- Only reads inside the working directory are approved; all other permission requests
+  are rejected. Prompts and credentials are never logged.
 
 ## Contract pin
 

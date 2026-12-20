@@ -22,6 +22,7 @@ from archon_copilot.logging import LogEmitter
 from archon_copilot.writer import MessageWriter, StdoutWriter
 
 Handler = Callable[[Message | Oversized], Awaitable[bytes | None]]
+Shutdown = Callable[[], Awaitable[None]]
 
 
 def create_copilot_client(*args: Any, **kwargs: Any) -> CopilotClientLike:  # noqa: ANN401
@@ -36,15 +37,30 @@ async def serve(
     frames: "asyncio.Queue[FrameResult]",
     writer: MessageWriter,
     handle: Handler,
+    shutdown: Shutdown | None = None,
 ) -> None:
-    """Handle frames until end of input; pending writes finish before return."""
-    while True:
-        frame = await frames.get()
-        if isinstance(frame, Eof):
-            return
+    """Handle frames until end of input; pending writes finish before return.
+
+    Each frame runs in its own task so that a long ``session/prompt`` never
+    blocks a ``session/cancel`` that arrives while it is running.
+    """
+    pending: set[asyncio.Task[None]] = set()
+
+    async def respond(frame: Message | Oversized) -> None:
         response = await handle(frame)
         if response is not None:
             await writer.write(response)
+
+    while True:
+        frame = await frames.get()
+        if isinstance(frame, Eof):
+            break
+        task = asyncio.create_task(respond(frame))
+        pending.add(task)
+        task.add_done_callback(pending.discard)
+    if shutdown is not None:
+        await shutdown()
+    await asyncio.gather(*pending)
 
 
 async def run() -> int:
@@ -53,6 +69,6 @@ async def run() -> int:
     loop = asyncio.get_running_loop()
     frames: asyncio.Queue[FrameResult] = asyncio.Queue()
     start_reader_thread(sys.stdin.buffer, loop, frames)
-    dispatcher = Dispatcher(LogEmitter(writer), create_copilot_client)
-    await serve(frames, writer, dispatcher.handle)
+    dispatcher = Dispatcher(LogEmitter(writer), create_copilot_client, writer)
+    await serve(frames, writer, dispatcher.handle, dispatcher.shutdown)
     return 0
