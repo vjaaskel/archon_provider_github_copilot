@@ -132,7 +132,7 @@ description: "Task list for tool permissions and protected paths"
 - [X] T026 [P] Update `README.md` stating that the protected-path check inspects tool arguments only, is a tripwire and not a security barrier, and that encrypted content remains the real protection (FR-013); document the `protectedPaths` option; use `| --- | --- |` table separators
 - [X] T027 Run the quickstart automated checks: `.\.venv\Scripts\python.exe -m pytest tests\unit\test_protected.py tests\unit\test_permissions.py tests\unit\test_logging.py tests\integration\test_tool_permissions.py`, then the full `pytest`
 - [X] T028 Run `.\.venv\Scripts\prek.exe run --all-files`, fix every failure (mypy covers `src` and `tests`; avoid `# type: ignore`) and re-run until all hooks pass
-- [ ] T029 Walk through `specs/007-tool-permissions/quickstart.md` sections 2-5 and the manual real-CLI clean-start check
+- [X] T029 Walk through `specs/007-tool-permissions/quickstart.md` sections 2-5 and the manual real-CLI clean-start check
 
 ---
 
