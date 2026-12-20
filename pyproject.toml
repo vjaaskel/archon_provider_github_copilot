@@ -29,7 +29,12 @@ dev = [
   "pytest-asyncio>=1.5.0",
   "pytest-mock>=3.17.0",
 ]
-lint = ["mypy>=2.5.0", "prek>=0.6.1", "ruff>=0.17.8"]
+lint = [
+  "mypy>=2.5.0",
+  "prek>=0.6.1",
+  "ruff>=0.17.8",
+  "types-jsonschema>=4.26.0.20261220",
+]
 
 [tool.ruff]
 target-version = "py311"
