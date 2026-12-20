@@ -109,7 +109,7 @@ description: "Task list for Session resume"
 - [X] T024 [P] Add a test in `tests/unit/test_no_credential_leak.py` or `tests/integration/test_stdout_purity.py` asserting no prompt text or session credentials are logged and stdout stays protocol-only during resume and not-found flows (FR-010)
 - [X] T025 [P] Update `README.md` to document session resume, the not-found behaviour and that fork is unsupported
 - [X] T026 Run the quickstart automated validation: `.\.venv\Scripts\python.exe -m pytest tests` then `.\.venv\Scripts\prek.exe run --all-files`; fix every failure and re-run until all hooks pass (verify no `# type: ignore`, copyright headers present)
-- [ ] T027 Run the quickstart manual check against real Copilot if authenticated (`specs/005-session-resume/quickstart.md`), recording any deviation from research D3/D4 assumptions
+- [X] T027 Run the quickstart manual check against real Copilot if authenticated (`specs/005-session-resume/quickstart.md`), recording any deviation from research D3/D4 assumptions (verified 2026-12-20: no deviation)
 
 ---
 
