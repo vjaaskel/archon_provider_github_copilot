@@ -255,6 +255,27 @@ def read_config_str(config: Mapping[str, Any] | None, key: str) -> str | None:
     return text if isinstance(text, str) and text else None
 
 
+def read_config_list(
+    node_config: Mapping[str, Any] | None,
+    assistant_config: Mapping[str, Any] | None,
+    key: str,
+) -> list[Any]:
+    """Return the list under ``key`` from node config, else assistant config.
+
+    A value that is not a list raises ``TypeError``; a missing key yields ``[]``.
+    """
+    for config in (node_config, assistant_config):
+        if not config or key not in config:
+            continue
+        value = getattr(config[key], "root", config[key])
+        if value is None:
+            continue
+        if not isinstance(value, list):
+            raise TypeError(key)
+        return [getattr(item, "root", item) for item in value]
+    return []
+
+
 def read_cli_path(assistant_config: Mapping[str, Any] | None) -> str | None:
     """Return ``assistantConfig.cliPath`` when it is a non-empty string."""
     return read_config_str(assistant_config, "cliPath")

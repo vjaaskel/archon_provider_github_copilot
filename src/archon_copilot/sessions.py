@@ -9,7 +9,7 @@ import contextlib
 import json
 import time
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -31,12 +31,20 @@ from archon_copilot.credentials import (
     SessionLike,
     build_client,
     read_cli_path,
+    read_config_list,
     read_config_str,
 )
 from archon_copilot.events import Chunk, Kind, event_kind
 from archon_copilot.failures import stream_ended
-from archon_copilot.permissions import make_permission_handler
+from archon_copilot.logging import LogEmitter
+from archon_copilot.permissions import (
+    DenialReporter,
+    PathPolicy,
+    make_permission_handler,
+    make_pre_tool_use_hook,
+)
 from archon_copilot.procs import runtime_pid, terminate_descendants
+from archon_copilot.protected import ProtectedPatternError, ProtectedPatterns
 from archon_copilot.structured import (
     ValidationOutcome,
     check_schema,
@@ -68,6 +76,21 @@ class SessionCreateError(RuntimeError):
 
 class UnsupportedRequestError(ValueError):
     """The request asks for something this provider does not support."""
+
+
+class InvalidConfigError(ValueError):
+    """The provider configuration in the request is not valid."""
+
+
+def _protected_patterns(
+    node: Mapping[str, Any] | None, assistant: Mapping[str, Any] | None
+) -> ProtectedPatterns:
+    try:
+        return ProtectedPatterns.parse(
+            read_config_list(node, assistant, "protectedPaths")
+        )
+    except (ProtectedPatternError, TypeError) as error:
+        raise InvalidConfigError from error
 
 
 @dataclass
@@ -153,6 +176,7 @@ class SessionManager:
         self._writer = writer
         self._clock = clock
         self._registry = SessionRegistry()
+        self._log = LogEmitter(writer)
 
     async def create_session(
         self, request: ProviderNewSessionRequest
@@ -174,6 +198,8 @@ class SessionManager:
         if effort not in VALID_EFFORTS:
             effort = None
         system = _system_text(asked.systemPrompt, asked.appendSystemPrompt)
+        policy = PathPolicy(request.cwd, _protected_patterns(node, assistant))
+        reporter = DenialReporter(self._log)
         client = build_client(
             self._factory,
             read_cli_path(assistant),
@@ -186,7 +212,15 @@ class SessionManager:
             "reasoning_effort": effort,
             "streaming": True,
             "system_message": {"mode": "append", "content": system} if system else None,
-            "on_permission_request": make_permission_handler(request.cwd),
+            "on_permission_request": make_permission_handler(policy, reporter),
+            "hooks": {"on_pre_tool_use": make_pre_tool_use_hook(policy, reporter)},
+            # No ambient Copilot configuration, instructions, skills or MCP servers.
+            "enable_config_discovery": False,
+            "skip_custom_instructions": True,
+            "enable_skills": False,
+            "enable_file_hooks": False,
+            "enable_on_demand_instruction_discovery": False,
+            "mcp_servers": {},
         }
         resume_id = asked.resumeSessionId
         session: SessionLike | None

@@ -52,6 +52,15 @@ def test_descriptor_declares_only_honest_capabilities() -> None:
     assert capabilities["structuredOutput"] in {"best-effort", False}
 
 
+def test_descriptor_declares_protected_paths_config_and_no_tool_lists() -> None:
+    descriptor = build_descriptor()
+    capabilities: dict[str, Any] = descriptor["capabilities"]
+
+    assert "protectedPaths" in str(descriptor["configSchema"])
+    for name in ("allowedTools", "deniedTools", "tools"):
+        assert name not in capabilities
+
+
 def test_descriptor_declares_enforced_turn_capabilities() -> None:
     capabilities: dict[str, Any] = build_descriptor()["capabilities"]
 

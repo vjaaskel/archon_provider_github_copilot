@@ -224,54 +224,16 @@ class FakeClient:
     async def force_stop(self) -> None:
         self.force_stop_calls += 1
 
-    async def create_session(  # noqa: PLR0913
-        self,
-        *,
-        on_permission_request: Any,  # noqa: ANN401
-        model: Any = None,  # noqa: ANN401
-        reasoning_effort: Any = None,  # noqa: ANN401
-        system_message: Any = None,  # noqa: ANN401
-        working_directory: Any = None,  # noqa: ANN401
-        streaming: Any = None,  # noqa: ANN401
-    ) -> FakeSession:
+    async def create_session(self, **options: Any) -> FakeSession:  # noqa: ANN401
         if self.create_error is not None:
             raise self.create_error
-        self.create_calls.append(
-            {
-                "on_permission_request": on_permission_request,
-                "model": model,
-                "reasoning_effort": reasoning_effort,
-                "system_message": system_message,
-                "working_directory": working_directory,
-                "streaming": streaming,
-            }
-        )
+        self.create_calls.append(dict(options))
         return self.session
 
-    async def resume_session(  # noqa: PLR0913
-        self,
-        session_id: str,
-        *,
-        on_permission_request: Any,  # noqa: ANN401
-        model: Any = None,  # noqa: ANN401
-        reasoning_effort: Any = None,  # noqa: ANN401
-        system_message: Any = None,  # noqa: ANN401
-        working_directory: Any = None,  # noqa: ANN401
-        streaming: Any = None,  # noqa: ANN401
-    ) -> FakeSession:
+    async def resume_session(self, session_id: str, **options: Any) -> FakeSession:  # noqa: ANN401
         if self.resume_error is not None:
             raise self.resume_error
-        self.resume_calls.append(
-            {
-                "session_id": session_id,
-                "on_permission_request": on_permission_request,
-                "model": model,
-                "reasoning_effort": reasoning_effort,
-                "system_message": system_message,
-                "working_directory": working_directory,
-                "streaming": streaming,
-            }
-        )
+        self.resume_calls.append({"session_id": session_id, **options})
         return self.known_sessions[session_id]
 
     async def get_session_metadata(self, session_id: str) -> Any | None:  # noqa: ANN401
@@ -333,6 +295,14 @@ class RecordingWriter:
 
     def chunk_types(self) -> list[str]:
         return [chunk["type"] for chunk in self.chunks()]
+
+    def denials(self) -> list[dict[str, Any]]:
+        return [
+            m["params"]
+            for m in self.messages
+            if m["method"] == "_archon/log"
+            and m["params"]["bindings"]["event"] == "tool_denied"
+        ]
 
 
 def new_session_params(cwd: str = "/work", **request: Any) -> dict[str, Any]:  # noqa: ANN401
@@ -400,3 +370,30 @@ class Harness:
         response = await self.call("session/new", new_session_params(**request))
         session_id: str = response["result"]["sessionId"]
         return session_id
+
+    def options(self) -> dict[str, Any]:
+        """The options of the most recent create or resume call."""
+        calls = self.client.resume_calls or self.client.create_calls
+        return calls[-1]
+
+    async def ask_permission(self, **request: Any) -> str:  # noqa: ANN401
+        """Run the recorded permission handler; return the decision kind."""
+        decision = await self.options()["on_permission_request"](
+            SimpleNamespace(**request), {}
+        )
+        return str(decision.kind)
+
+    async def pre_tool_use(
+        self,
+        tool: str,
+        args: Any,  # noqa: ANN401
+        call_id: str | None = None,
+    ) -> dict[str, str] | None:
+        """Run the recorded pre-tool-use hook."""
+        hook_input: dict[str, Any] = {"toolName": tool, "toolArgs": args}
+        if call_id is not None:
+            hook_input["toolCallId"] = call_id
+        result: dict[str, str] | None = await self.options()["hooks"][
+            "on_pre_tool_use"
+        ](hook_input, {})
+        return result

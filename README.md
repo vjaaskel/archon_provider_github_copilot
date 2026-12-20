@@ -38,8 +38,37 @@ The descriptor declares one static credential spec (`GitHub Copilot`, kinds
   `session/prompt` makes no model call and returns one `result` with
   `sessionNotFound: true` (no `settled`), after which the host starts a fresh session.
   Other resume failures are `-32603`. `forkSession: true` is rejected with `-32602`.
-- Only reads inside the working directory are approved; all other permission requests
-  are rejected. Prompts and credentials are never logged.
+- Prompts and credentials are never logged.
+
+## Tool permissions and protected paths
+
+Tool calls are decided by the provider itself; nothing prompts a person. A call is
+allowed only when every path it uses resolves (symlinks included) inside the session
+working directory. Reads, writes and shell commands are checked this way; URL, MCP,
+memory, hook, custom-tool and unknown permission kinds are always denied, as is
+anything the provider cannot evaluate. The refusal is returned to the model and the
+turn continues. Ambient Copilot configuration, instructions, skills, file hooks and
+MCP servers are never loaded, on new and resumed sessions.
+
+`protectedPaths` (node config, else assistant config) is a list of globs matched
+against tool arguments after path normalisation: `**` spans directories, `*` and `?`
+stay within one segment, `[...]` is a character class. Either separator style works,
+and matching ignores case on Windows only. Patterns are relative to the working
+directory (absolute patterns match absolute paths), for example
+`inventories/**/hosts*`. An invalid pattern fails session creation with `-32602`.
+
+Each denial emits one `_archon/log` warning (`event: tool_denied`) with the tool, the
+reason (`outside_working_directory`, `protected_path`, `unevaluable`) and, for protected
+paths, the matched pattern; it never includes argument values.
+
+| Check | Inspects | Guarantee |
+| --- | --- | --- |
+| Working directory | Paths in permission requests and path-like arguments | Boundary |
+| Protected paths | Strings in tool arguments only | Tripwire |
+
+The protected-path check inspects tool arguments only. It is a tripwire, not a security
+barrier: it cannot see indirect access, such as a script that builds a path at run
+time. Encrypted content remains the real protection.
 
 ## Usage and failures
 

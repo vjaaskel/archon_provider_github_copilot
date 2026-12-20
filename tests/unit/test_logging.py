@@ -29,6 +29,28 @@ async def test_log_notification_matches_schema() -> None:
     load_schema("ProviderLogNotification").validate(notification["params"])
 
 
+async def test_denial_entry_carries_tool_reason_and_optional_pattern() -> None:
+    writer = CollectingWriter()
+    emitter = LogEmitter(writer)
+
+    await emitter.emit_denial("view", "protected_path", "a/**")
+    await emitter.emit_denial("bash", "unevaluable", None)
+
+    first, second = (json.loads(m) for m in writer.messages)
+    for note in (first, second):
+        assert note["method"] == "_archon/log"
+        load_schema("ProviderLogNotification").validate(note["params"])
+        assert note["params"]["level"] == "warn"
+        assert note["params"]["msg"] == "Denied a tool call"
+    assert first["params"]["bindings"] == {
+        "event": LogEvent.TOOL_DENIED.value,
+        "tool": "view",
+        "reason": "protected_path",
+        "pattern": "a/**",
+    }
+    assert "pattern" not in second["params"]["bindings"]
+
+
 async def test_levels_come_from_the_schema_enum() -> None:
     definition: Any = schema_defs()["ProviderLogNotification"]
     allowed = set(definition["properties"]["level"]["enum"])

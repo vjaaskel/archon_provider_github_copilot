@@ -32,6 +32,7 @@ from archon_copilot.framing import Message, Oversized
 from archon_copilot.logging import LogEvent, LogLevel
 from archon_copilot.models import list_models
 from archon_copilot.sessions import (
+    InvalidConfigError,
     SessionBusyError,
     SessionCreateError,
     SessionManager,
@@ -47,6 +48,13 @@ INVALID_PARAMS = -32602
 INTERNAL_ERROR = -32603
 
 RequestT = TypeVar("RequestT", bound=BaseModel)
+
+_INVALID_PARAMS_MESSAGES: dict[type[Exception], str] = {
+    UnknownSessionError: "Unknown session",
+    SessionBusyError: "Session already has a turn",
+    UnsupportedRequestError: "Unsupported request",
+    InvalidConfigError: "Invalid configuration",
+}
 
 
 class DiscardWriter:
@@ -201,17 +209,12 @@ class Dispatcher:
             return _error(request_id, INVALID_PARAMS, "Invalid params")
         try:
             response = await handler(request)
-        except UnknownSessionError:
-            await self._log.emit(LogLevel.WARN, LogEvent.INVALID_PARAMS)
-            return _error(request_id, INVALID_PARAMS, "Unknown session")
-        except SessionBusyError:
-            await self._log.emit(LogLevel.WARN, LogEvent.INVALID_PARAMS)
-            return _error(request_id, INVALID_PARAMS, "Session already has a turn")
-        except UnsupportedRequestError:
-            await self._log.emit(LogLevel.WARN, LogEvent.INVALID_PARAMS)
-            return _error(request_id, INVALID_PARAMS, "Unsupported request")
         except SessionCreateError:
             return _error(request_id, INTERNAL_ERROR, "Could not create the session")
+        except tuple(_INVALID_PARAMS_MESSAGES) as error:
+            await self._log.emit(LogLevel.WARN, LogEvent.INVALID_PARAMS)
+            message = _INVALID_PARAMS_MESSAGES[type(error)]
+            return _error(request_id, INVALID_PARAMS, message)
         result = response.model_dump(mode="json", by_alias=True, exclude_none=True)
         return _encode({"jsonrpc": "2.0", "id": request_id, "result": result})
 

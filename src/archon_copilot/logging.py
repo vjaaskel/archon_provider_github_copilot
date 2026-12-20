@@ -30,6 +30,7 @@ class LogEvent(StrEnum):
     OVERSIZED_FRAME = "oversized_frame"
     UNKNOWN_METHOD = "unknown_method"
     INVALID_PARAMS = "invalid_params"
+    TOOL_DENIED = "tool_denied"
 
 
 _MESSAGES = {
@@ -38,6 +39,7 @@ _MESSAGES = {
     LogEvent.OVERSIZED_FRAME: "Rejected a line over the maximum message size",
     LogEvent.UNKNOWN_METHOD: "Rejected a request for an unsupported method",
     LogEvent.INVALID_PARAMS: "Rejected a request with invalid params",
+    LogEvent.TOOL_DENIED: "Denied a tool call",
 }
 
 
@@ -49,11 +51,23 @@ class LogEmitter:
 
     async def emit(self, level: LogLevel, event: LogEvent) -> None:
         """Emit one log entry; no caller-supplied text is ever included."""
+        await self._send(level, event, {})
+
+    async def emit_denial(self, tool: str, reason: str, pattern: str | None) -> None:
+        """Emit a denial entry; ``pattern`` is the operator-configured glob."""
+        bindings = {"tool": tool, "reason": reason}
+        if pattern is not None:
+            bindings["pattern"] = pattern
+        await self._send(LogLevel.WARN, LogEvent.TOOL_DENIED, bindings)
+
+    async def _send(
+        self, level: LogLevel, event: LogEvent, extra: dict[str, str]
+    ) -> None:
         params = ProviderLogNotification.model_validate(
             {
                 "level": level.value,
                 "msg": _MESSAGES[event],
-                "bindings": {"event": event.value},
+                "bindings": {"event": event.value, **extra},
             }
         )
         message = {
