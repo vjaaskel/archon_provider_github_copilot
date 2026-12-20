@@ -49,7 +49,9 @@ def _parent_map_windows() -> dict[int, int]:
             ("szExeFile", wintypes.WCHAR * 260),
         )
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    # WinDLL only exists on Windows; resolving it via Any keeps mypy quiet on Linux.
+    win_dll: Any = getattr(ctypes, "WinDLL")  # noqa: B009
+    kernel32 = win_dll("kernel32", use_last_error=True)
     kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
     kernel32.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
     kernel32.Process32FirstW.argtypes = (wintypes.HANDLE, ctypes.POINTER(ProcessEntry))
