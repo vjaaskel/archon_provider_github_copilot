@@ -89,7 +89,7 @@ description: "Task list for Structured output"
 **Independent Test**: `pytest tests\unit\test_descriptor.py`
 
 - [X] T019 [US3] Add tests in `tests/unit/test_descriptor.py` asserting `structuredOutput == "best-effort"` and that `structuredOutputCorrection` is absent from the descriptor; change `src/archon_copilot/` descriptor code only if the tests fail
-- [ ] T020 [US3] Run the Archon structured-output conformance cases on Windows against the provider (in-process and built executable) per `specs/006-structured-output/quickstart.md` section 3 and fix any failures
+- [X] T020 [US3] Run the Archon structured-output conformance cases on Windows against the provider (in-process and built executable) per `specs/006-structured-output/quickstart.md` section 3 and fix any failures
 
 **Checkpoint**: All stories complete
 
