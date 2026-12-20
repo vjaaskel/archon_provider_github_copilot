@@ -39,6 +39,9 @@ def test_initialize_returns_descriptor(spawn_provider: SpawnProvider) -> None:
     assert result["protocolVersion"] == 1
     assert result["agentCapabilities"]["_meta"]["archon"] == build_descriptor()
     assert result["agentCapabilities"]["_meta"]["archon"]["id"] == "github-copilot"
+    capabilities = result["agentCapabilities"]["_meta"]["archon"]["capabilities"]
+    assert capabilities["sessionResume"] is True
+    assert "sessionFork" not in capabilities
 
 
 def test_initialize_is_idempotent_and_answers_with_own_version(

@@ -32,6 +32,12 @@ The descriptor declares one static credential spec (`GitHub Copilot`, kinds
   `stopReason`. One turn runs per session at a time.
 - `session/cancel` (a notification) aborts the turn, closes open tool calls as
   `cancelled`, kills processes spawned by tools and ends the turn with `cancelled`.
+- **Resume**: `session/new` with `resumeSessionId` resumes that Copilot session with the
+  request's current settings; results carry `sessionId` and `resumed: true`. An unknown,
+  blank or malformed id still succeeds with a provider-generated id; its first
+  `session/prompt` makes no model call and returns one `result` with
+  `sessionNotFound: true` (no `settled`), after which the host starts a fresh session.
+  Other resume failures are `-32603`. `forkSession: true` is rejected with `-32602`.
 - Only reads inside the working directory are approved; all other permission requests
   are rejected. Prompts and credentials are never logged.
 

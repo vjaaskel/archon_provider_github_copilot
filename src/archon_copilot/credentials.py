@@ -107,6 +107,22 @@ class CopilotClientLike(Protocol):
     ) -> SessionLike:
         """Create a conversation session."""
 
+    async def resume_session(  # noqa: PLR0913
+        self,
+        session_id: str,
+        *,
+        on_permission_request: Any,  # noqa: ANN401
+        model: Any = None,  # noqa: ANN401
+        reasoning_effort: Any = None,  # noqa: ANN401
+        system_message: Any = None,  # noqa: ANN401
+        working_directory: Any = None,  # noqa: ANN401
+        streaming: Any = None,  # noqa: ANN401
+    ) -> SessionLike:
+        """Resume an earlier conversation session."""
+
+    async def get_session_metadata(self, session_id: str) -> Any | None:  # noqa: ANN401
+        """Return the stored metadata of a session, or None if it does not exist."""
+
     async def get_auth_status(self) -> AuthStatusLike:
         """Return the authentication status."""
 

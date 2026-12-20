@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import json
 import time
+import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -20,6 +21,7 @@ from archon_copilot.contract_models import (
     ProviderPromptRequest,
     ProviderPromptResponse,
     ProviderSettled,
+    ProviderStopReason,
     UserCredentials,
 )
 from archon_copilot.credentials import (
@@ -34,7 +36,7 @@ from archon_copilot.events import Chunk, Kind, event_kind
 from archon_copilot.failures import stream_ended
 from archon_copilot.permissions import make_permission_handler
 from archon_copilot.procs import runtime_pid, terminate_descendants
-from archon_copilot.turn import Turn
+from archon_copilot.turn import Turn, not_found_result
 from archon_copilot.writer import MessageWriter
 
 VENDOR = "github-copilot"
@@ -58,17 +60,23 @@ class SessionCreateError(RuntimeError):
     """The Copilot session could not be created."""
 
 
+class UnsupportedRequestError(ValueError):
+    """The request asks for something this provider does not support."""
+
+
 @dataclass
 class SessionRecord:
     """One Archon session and the single Copilot session behind it."""
 
     session_id: str
     client: CopilotClientLike
-    session: SessionLike
+    session: SessionLike | None
     cwd: str
     model: str | None
     reasoning_effort: str | None
     active_turn: Turn | None = None
+    resumed: bool = False
+    not_found: bool = False
 
 
 class SessionRegistry:
@@ -136,6 +144,8 @@ class SessionManager:
     ) -> ProviderNewSessionResponse:
         """Open a Copilot session for ``request``; never replaces the system message."""
         asked = request.field_meta.archon.request
+        if asked.forkSession:
+            raise UnsupportedRequestError
         node, assistant = asked.nodeConfig, asked.assistantConfig
         model = _first(
             asked.model,
@@ -155,35 +165,84 @@ class SessionManager:
             _host_token(asked.userCredentials),
             asked.env,
         )
+        options: dict[str, Any] = {
+            "working_directory": request.cwd,
+            "model": model,
+            "reasoning_effort": effort,
+            "streaming": True,
+            "system_message": {"mode": "append", "content": system} if system else None,
+            "on_permission_request": make_permission_handler(request.cwd),
+        }
+        resume_id = asked.resumeSessionId
+        session: SessionLike | None
         try:
             await client.start()
-            session = await client.create_session(
-                working_directory=request.cwd,
-                model=model,
-                reasoning_effort=effort,
-                streaming=True,
-                system_message={"mode": "append", "content": system}
-                if system
-                else None,
-                on_permission_request=make_permission_handler(request.cwd),
-            )
+            if resume_id is None:
+                session = await client.create_session(**options)
+            else:
+                session = await self._resume(client, resume_id, options)
         except Exception as error:
             with contextlib.suppress(Exception):
                 await client.force_stop()
             raise SessionCreateError from error
+        if session is None:
+            return await self._register_stub(client, request.cwd, model, effort)
         self._registry.add(
             SessionRecord(
-                session.session_id, client, session, request.cwd, model, effort
+                session.session_id,
+                client,
+                session,
+                request.cwd,
+                model,
+                effort,
+                resumed=resume_id is not None,
             )
         )
         return ProviderNewSessionResponse(sessionId=session.session_id)
+
+    async def _resume(
+        self, client: CopilotClientLike, session_id: str, options: dict[str, Any]
+    ) -> SessionLike | None:
+        """Resume ``session_id``; None means it does not exist, decided by type only."""
+        # The SDK import is slow; defer it so the handshake starts quickly.
+        from copilot._jsonrpc import JsonRpcError  # noqa: PLC0415
+
+        if not session_id.strip():
+            return None
+        try:
+            metadata = await client.get_session_metadata(session_id)
+        except JsonRpcError:
+            return None
+        if metadata is None:
+            return None
+        return await client.resume_session(session_id, **options)
+
+    async def _register_stub(
+        self,
+        client: CopilotClientLike,
+        cwd: str,
+        model: str | None,
+        effort: str | None,
+    ) -> ProviderNewSessionResponse:
+        with contextlib.suppress(Exception):
+            async with asyncio.timeout(STOP_TIMEOUT_SECONDS):
+                await client.stop()
+        stub_id = str(uuid.uuid4())
+        self._registry.add(
+            SessionRecord(stub_id, client, None, cwd, model, effort, not_found=True)
+        )
+        return ProviderNewSessionResponse(sessionId=stub_id)
 
     async def run_turn(self, request: ProviderPromptRequest) -> ProviderPromptResponse:
         """Run one prompt to its result; returns how the turn stopped."""
         record = self._registry.get(request.sessionId)
         if record.active_turn is not None:
             raise SessionBusyError
-        turn = Turn(record.session_id)
+        if record.session is None:
+            self._registry.remove(record.session_id)
+            await self._emit(record.session_id, not_found_result())
+            return ProviderPromptResponse(stopReason=ProviderStopReason.end_turn)
+        turn = Turn(record.session_id, resumed=record.resumed)
         record.active_turn = turn
         loop = asyncio.get_running_loop()
 
@@ -191,9 +250,10 @@ class SessionManager:
             with contextlib.suppress(RuntimeError):  # loop already closed
                 loop.call_soon_threadsafe(turn.inbox.put_nowait, event)
 
-        unsubscribe = record.session.on(on_event)
+        session = record.session
+        unsubscribe = session.on(on_event)
         try:
-            await self._drive(record, turn, request.prompt[0].text)
+            await self._drive(session, turn, request.prompt[0].text)
         finally:
             unsubscribe()
             turn.done = True
@@ -227,9 +287,9 @@ class SessionManager:
                 async with asyncio.timeout(STOP_TIMEOUT_SECONDS):
                     await record.client.stop()
 
-    async def _drive(self, record: SessionRecord, turn: Turn, prompt: str) -> None:
+    async def _drive(self, session: SessionLike, turn: Turn, prompt: str) -> None:
         try:
-            await record.session.send(prompt)
+            await session.send(prompt)
         except Exception:  # noqa: BLE001
             if not turn.cancelled and turn.failure is None:
                 turn.failure = stream_ended()
@@ -258,6 +318,8 @@ class SessionManager:
                 return
 
     async def _abort(self, record: SessionRecord) -> None:
+        if record.session is None:
+            return
         with contextlib.suppress(Exception):
             async with asyncio.timeout(CANCEL_TIMEOUT_SECONDS):
                 await record.session.abort()

@@ -36,6 +36,7 @@ from archon_copilot.sessions import (
     SessionCreateError,
     SessionManager,
     UnknownSessionError,
+    UnsupportedRequestError,
 )
 from archon_copilot.writer import MessageWriter
 
@@ -206,6 +207,9 @@ class Dispatcher:
         except SessionBusyError:
             await self._log.emit(LogLevel.WARN, LogEvent.INVALID_PARAMS)
             return _error(request_id, INVALID_PARAMS, "Session already has a turn")
+        except UnsupportedRequestError:
+            await self._log.emit(LogLevel.WARN, LogEvent.INVALID_PARAMS)
+            return _error(request_id, INVALID_PARAMS, "Unsupported request")
         except SessionCreateError:
             return _error(request_id, INTERNAL_ERROR, "Could not create the session")
         result = response.model_dump(mode="json", by_alias=True, exclude_none=True)

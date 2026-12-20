@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 
+from copilot._jsonrpc import JsonRpcError
+
 from archon_copilot.dispatch import Dispatcher
 from archon_copilot.framing import Message
 
@@ -190,6 +192,11 @@ class FakeClient:
     create_error: BaseException | None = None
     create_calls: list[dict[str, Any]] = field(default_factory=list)
     runtime_pid: int | None = None
+    known_sessions: dict[str, FakeSession] = field(default_factory=dict)
+    resume_calls: list[dict[str, Any]] = field(default_factory=list)
+    resume_error: BaseException | None = None
+    metadata_error: BaseException | None = None
+    metadata_calls: list[str] = field(default_factory=list)
 
     @property
     def _cli_process(self) -> SimpleNamespace | None:
@@ -232,6 +239,47 @@ class FakeClient:
             }
         )
         return self.session
+
+    async def resume_session(  # noqa: PLR0913
+        self,
+        session_id: str,
+        *,
+        on_permission_request: Any,  # noqa: ANN401
+        model: Any = None,  # noqa: ANN401
+        reasoning_effort: Any = None,  # noqa: ANN401
+        system_message: Any = None,  # noqa: ANN401
+        working_directory: Any = None,  # noqa: ANN401
+        streaming: Any = None,  # noqa: ANN401
+    ) -> FakeSession:
+        if self.resume_error is not None:
+            raise self.resume_error
+        self.resume_calls.append(
+            {
+                "session_id": session_id,
+                "on_permission_request": on_permission_request,
+                "model": model,
+                "reasoning_effort": reasoning_effort,
+                "system_message": system_message,
+                "working_directory": working_directory,
+                "streaming": streaming,
+            }
+        )
+        return self.known_sessions[session_id]
+
+    async def get_session_metadata(self, session_id: str) -> Any | None:  # noqa: ANN401
+        self.metadata_calls.append(session_id)
+        if self.metadata_error is not None:
+            raise self.metadata_error
+        if not session_id.strip():
+            raise JsonRpcError(-32603, "Invalid sessionId")
+        if session_id not in self.known_sessions:
+            return None
+        return SimpleNamespace(session_id=session_id)
+
+    @property
+    def model_calls(self) -> int:
+        sessions = [self.session, *self.known_sessions.values()]
+        return sum(len(session.prompts) for session in sessions)
 
     async def get_auth_status(self) -> FakeAuthStatus:
         if self.auth_error is not None:

@@ -18,7 +18,7 @@ ACP_PROTOCOL_VERSION = 1
 
 _CAPABILITIES: dict[str, Any] = {
     "backgroundWork": "unobserved",
-    "sessionResume": False,
+    "sessionResume": True,
     "mcp": False,
     "hooks": False,
     "skills": False,

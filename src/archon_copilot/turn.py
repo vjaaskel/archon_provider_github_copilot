@@ -38,11 +38,23 @@ class ToolCall:
     last_output_at: float | None = None
 
 
+def not_found_result() -> ProviderChunk1:
+    """Result for a resume id that matched no session; no model work happened."""
+    return ProviderChunk1(
+        type="result",
+        text="",
+        stopReason=ProviderStopReason.end_turn,
+        tokensUnknown=True,
+        sessionNotFound=True,
+    )
+
+
 @dataclass
 class Turn:
     """State of one prompt-to-result exchange."""
 
     session_id: str
+    resumed: bool = False
     text_parts: list[str] = field(default_factory=list)
     open_tools: dict[str, ToolCall] = field(default_factory=dict)
     closed_tools: dict[str, ToolCall] = field(default_factory=dict)
@@ -126,6 +138,8 @@ class Turn:
             "text": "".join(self.text_parts),
             "stopReason": self.stop_reason.value,
         }
+        if self.resumed:
+            payload["resumed"] = True
         result = ProviderChunk1.model_validate(payload)
         if self.usage_seen:
             result.tokens = self.usage.to_token_usage()

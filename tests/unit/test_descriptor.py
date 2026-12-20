@@ -56,7 +56,8 @@ def test_descriptor_declares_enforced_turn_capabilities() -> None:
         "resolvedModelReporting",
     ):
         assert capabilities[name] is True
-    for name in ("sessionResume", "agents", "toolRestrictions", "nativeTools"):
+    assert capabilities["sessionResume"] is True
+    for name in ("agents", "toolRestrictions", "nativeTools"):
         assert capabilities[name] is False
 
 
