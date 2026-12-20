@@ -36,6 +36,13 @@ def test_descriptor_declares_static_github_copilot_credential_spec() -> None:
     ]
 
 
+def test_descriptor_declares_best_effort_structured_output_without_correction() -> None:
+    capabilities: dict[str, Any] = build_descriptor()["capabilities"]
+
+    assert capabilities["structuredOutput"] == "best-effort"
+    assert "structuredOutputCorrection" not in capabilities
+
+
 def test_descriptor_declares_only_honest_capabilities() -> None:
     capabilities: dict[str, Any] = build_descriptor()["capabilities"]
 

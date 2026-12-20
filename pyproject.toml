@@ -7,7 +7,11 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Ville Jääskeläinen", email = "ville.jaaskelainen@iki.fi" }]
 requires-python = ">=3.11"
-dependencies = ["github-copilot-sdk==1.0.35", "pydantic>=2.14.4"]
+dependencies = [
+  "github-copilot-sdk==1.0.35",
+  "jsonschema>=4.26.0",
+  "pydantic>=2.14.4",
+]
 
 [project.scripts]
 archon-copilot = "archon_copilot:main"
@@ -21,7 +25,6 @@ build-backend = "uv_build"
 dev = [
   "copier>=9.19.1",
   "datamodel-code-generator>=0.114.0",
-  "jsonschema>=4.26.0",
   "pytest>=9.2.0",
   "pytest-asyncio>=1.5.0",
   "pytest-mock>=3.17.0",

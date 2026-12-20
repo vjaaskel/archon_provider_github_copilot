@@ -145,8 +145,13 @@ class FakeSession:
     on_send: Callable[["FakeSession"], Awaitable[None]] | None = None
     send_error: BaseException | None = None
     prompts: list[str] = field(default_factory=list)
+    response_schemas: list[dict[str, Any] | None] = field(default_factory=list)
     abort_calls: int = 0
     handlers: list[Callable[[Any], None]] = field(default_factory=list)
+
+    @property
+    def send_count(self) -> int:
+        return len(self.prompts)
 
     def on(self, handler: Callable[[Any], None]) -> Callable[[], None]:
         self.handlers.append(handler)
@@ -159,8 +164,11 @@ class FakeSession:
             for handler in list(self.handlers):
                 handler(item)
 
-    async def send(self, prompt: str) -> str:
+    async def send(
+        self, prompt: str, *, response_schema: dict[str, Any] | None = None
+    ) -> str:
         self.prompts.append(prompt)
+        self.response_schemas.append(response_schema)
         if self.send_error is not None:
             raise self.send_error
         if self.on_send is not None:

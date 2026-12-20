@@ -53,6 +53,21 @@ The descriptor declares one static credential spec (`GitHub Copilot`, kinds
   the code in `evidence`; a failed `send()` maps to `transient` with evidence
   `stream_ended_without_result`. Cancelled turns have no `failure`.
 
+## Structured output
+
+- `outputFormat` on `session/new` (`json_schema`) applies to every prompt of that session,
+  including resumed ones. The schema is passed to Copilot as `response_schema`, and the
+  response is always validated locally with `jsonschema` (best-effort: the SDK option is
+  experimental). The text must be exactly one JSON value; code fences or surrounding prose
+  are not stripped.
+- A conforming response puts the parsed value in `structuredOutput` on the `result`.
+- Anything else (`not_json`, `empty`, `schema_violation`, or an invalid schema) ends with
+  `isError: true`, `failure.class: schema_unmet`, evidence `schema_unmet;reason=<reason>`
+  and no `structuredOutput`; evidence never contains response, schema or prompt text. An
+  invalid schema makes no Copilot call. The provider never retries or re-prompts.
+- Other failures and cancellation are reported unchanged without validation. Without
+  `outputFormat` nothing changes.
+
 ## Contract pin
 
 Message shapes come from the Archon contract schema at release tag `v0.20.2`

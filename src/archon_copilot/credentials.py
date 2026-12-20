@@ -73,7 +73,9 @@ class SessionLike(Protocol):
     def on(self, handler: Callable[[Any], None]) -> Callable[[], None]:
         """Subscribe to session events; return the unsubscribe function."""
 
-    async def send(self, prompt: str) -> str:
+    async def send(
+        self, prompt: str, *, response_schema: dict[str, Any] | None = None
+    ) -> str:
         """Start a turn without waiting for it to finish."""
 
     async def abort(self) -> None:

@@ -4,6 +4,7 @@
 
 from typing import Any
 
+from archon_copilot.structured import ValidationOutcome
 from archon_copilot.turn import ACTIVITY_WINDOW_SECONDS, Turn
 from fakes import (
     FakeEvent,
@@ -174,3 +175,48 @@ def test_turn_without_output_settles() -> None:
 
 def test_unknown_event_is_ignored() -> None:
     assert feed(Turn("s"), event("brand.new_kind")) == []
+
+
+def test_validated_value_sets_structured_output_and_keeps_fields() -> None:
+    turn = Turn("s", resumed=True)
+    feed(turn, delta('{"a":1}'), usage(1, 2))
+
+    out = turn.build_result(ValidationOutcome(ok=True, value={"a": 1})).model_dump(
+        mode="json", by_alias=True, exclude_none=True
+    )
+
+    assert out["structuredOutput"] == {"a": 1}
+    assert out["text"] == '{"a":1}'
+    assert out["sessionId"] == "s"
+    assert out["resumed"] is True
+    assert out["tokens"]["input"] == 1
+    assert "isError" not in out
+
+
+def test_success_without_usage_keeps_tokens_unknown() -> None:
+    turn = Turn("s")
+
+    out = turn.build_result(ValidationOutcome(ok=True, value=[1])).model_dump(
+        mode="json", by_alias=True, exclude_none=True
+    )
+
+    assert out["structuredOutput"] == [1]
+    assert out["tokensUnknown"] is True
+
+
+def test_schema_unmet_result_is_a_typed_failure_without_output() -> None:
+    turn = Turn("s")
+    feed(turn, delta("oops"), usage(1, 2))
+
+    out = turn.build_result(
+        ValidationOutcome(ok=False, reason="schema_violation")
+    ).model_dump(mode="json", by_alias=True, exclude_none=True)
+
+    assert out["isError"] is True
+    assert out["failure"] == {
+        "class": "schema_unmet",
+        "evidence": "schema_unmet;reason=schema_violation",
+    }
+    assert out["stopReason"] == "end_turn"
+    assert "structuredOutput" not in out
+    assert out["tokens"]["input"] == 1

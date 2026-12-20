@@ -38,6 +38,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "github-copilot-sdk" },
+    { name = "jsonschema" },
     { name = "pydantic" },
 ]
 
@@ -45,7 +46,6 @@ dependencies = [
 dev = [
     { name = "copier" },
     { name = "datamodel-code-generator" },
-    { name = "jsonschema" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-mock" },
@@ -59,6 +59,7 @@ lint = [
 [package.metadata]
 requires-dist = [
     { name = "github-copilot-sdk", specifier = "==1.0.35" },
+    { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
 ]
 
@@ -66,7 +67,6 @@ requires-dist = [
 dev = [
     { name = "copier", specifier = ">=9.19.1" },
     { name = "datamodel-code-generator", specifier = ">=0.114.0" },
-    { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-asyncio", specifier = ">=1.5.0" },
     { name = "pytest-mock", specifier = ">=3.17.0" },

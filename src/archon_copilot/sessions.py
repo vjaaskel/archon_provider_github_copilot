@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from archon_copilot.contract_models import (
+    OutputFormat,
     ProviderChunkNotification,
     ProviderEvent,
     ProviderNewSessionRequest,
@@ -36,6 +37,11 @@ from archon_copilot.events import Chunk, Kind, event_kind
 from archon_copilot.failures import stream_ended
 from archon_copilot.permissions import make_permission_handler
 from archon_copilot.procs import runtime_pid, terminate_descendants
+from archon_copilot.structured import (
+    ValidationOutcome,
+    check_schema,
+    validate_response,
+)
 from archon_copilot.turn import Turn, not_found_result
 from archon_copilot.writer import MessageWriter
 
@@ -77,6 +83,7 @@ class SessionRecord:
     active_turn: Turn | None = None
     resumed: bool = False
     not_found: bool = False
+    output_schema: dict[str, Any] | None = None
 
 
 class SessionRegistry:
@@ -123,6 +130,14 @@ def _system_text(system_prompt: str | list[str] | None, append: str | None) -> s
 
 def _first(*values: str | None) -> str | None:
     return next((value for value in values if value), None)
+
+
+def _output_schema(output_format: OutputFormat | None) -> dict[str, Any] | None:
+    if output_format is None:
+        return None
+    dumped = output_format.model_dump(mode="json", by_alias=True)
+    schema: dict[str, Any] = dumped["schema"]
+    return schema
 
 
 class SessionManager:
@@ -196,6 +211,7 @@ class SessionManager:
                 model,
                 effort,
                 resumed=resume_id is not None,
+                output_schema=_output_schema(asked.outputFormat),
             )
         )
         return ProviderNewSessionResponse(sessionId=session.session_id)
@@ -253,7 +269,9 @@ class SessionManager:
         session = record.session
         unsubscribe = session.on(on_event)
         try:
-            await self._drive(session, turn, request.prompt[0].text)
+            await self._drive(
+                session, turn, request.prompt[0].text, record.output_schema
+            )
         finally:
             unsubscribe()
             turn.done = True
@@ -287,14 +305,24 @@ class SessionManager:
                 async with asyncio.timeout(STOP_TIMEOUT_SECONDS):
                     await record.client.stop()
 
-    async def _drive(self, session: SessionLike, turn: Turn, prompt: str) -> None:
-        try:
-            await session.send(prompt)
-        except Exception:  # noqa: BLE001
-            if not turn.cancelled and turn.failure is None:
-                turn.failure = stream_ended()
-        else:
-            await self._consume(turn)
+    async def _drive(
+        self,
+        session: SessionLike,
+        turn: Turn,
+        prompt: str,
+        schema: dict[str, Any] | None,
+    ) -> None:
+        outcome: ValidationOutcome | None = None
+        if schema is not None:
+            outcome = check_schema(schema)
+        if schema is None or (outcome is not None and outcome.ok):
+            # An unusable schema never reaches Copilot.
+            outcome = None
+            await self._send_and_consume(session, turn, prompt, schema)
+            if schema is not None and not turn.cancelled and turn.failure is None:
+                outcome = await asyncio.to_thread(
+                    validate_response, "".join(turn.text_parts), schema
+                )
         if turn.cancelled:
             status = "cancelled"
         elif turn.errored:
@@ -302,9 +330,24 @@ class SessionManager:
         else:
             status = "completed"
         await self._emit_all(turn.session_id, turn.close_open_tools(status))
-        await self._emit(turn.session_id, turn.build_result())
+        await self._emit(turn.session_id, turn.build_result(outcome))
         if turn.should_settle(self._clock()):
             await self._emit(turn.session_id, ProviderSettled(type="settled"))
+
+    async def _send_and_consume(
+        self,
+        session: SessionLike,
+        turn: Turn,
+        prompt: str,
+        schema: dict[str, Any] | None,
+    ) -> None:
+        try:
+            await session.send(prompt, response_schema=schema)
+        except Exception:  # noqa: BLE001
+            if not turn.cancelled and turn.failure is None:
+                turn.failure = stream_ended()
+        else:
+            await self._consume(turn)
 
     async def _consume(self, turn: Turn) -> None:
         while not turn.cancelled:

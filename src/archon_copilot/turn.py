@@ -23,6 +23,7 @@ from archon_copilot.events import (
     tool_closed,
 )
 from archon_copilot.failures import classify_error
+from archon_copilot.structured import ValidationOutcome, schema_unmet_failure
 from archon_copilot.usage import UsageTotals
 
 # Shell output newer than this means the turn still has observed work.
@@ -130,7 +131,9 @@ class Turn:
             return ProviderStopReason.cancelled
         return ProviderStopReason.end_turn
 
-    def build_result(self) -> ProviderChunk1:
+    def build_result(
+        self, structured: ValidationOutcome | None = None
+    ) -> ProviderChunk1:
         """Build the turn's single result; cost is never set."""
         payload: dict[str, Any] = {
             "type": "result",
@@ -148,4 +151,12 @@ class Turn:
         if self.failure is not None:
             result.isError = True
             result.failure = self.failure
+        elif structured is not None:
+            if structured.ok:
+                result.structuredOutput = structured.value
+            else:
+                result.isError = True
+                result.failure = schema_unmet_failure(
+                    structured.reason or "schema_violation"
+                )
         return result
