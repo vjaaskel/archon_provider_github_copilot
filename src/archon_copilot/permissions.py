@@ -203,13 +203,15 @@ class PathPolicy:
         return args
 
     def _outside(self, text: str) -> bool:
-        resolved = Path(os.path.normcase(os.path.realpath(self._root / text)))
+        resolved = Path(
+            os.path.normcase(os.path.realpath(self._root / normalize_separators(text)))
+        )
         return resolved != self._root and self._root not in resolved.parents
 
     def _candidates(self, text: str, *, resolve: bool) -> list[str]:
         """Return the spellings of ``text`` that a pattern may match."""
         found = [normalize_separators(text)]
-        joined = str(self._root / text)
+        joined = str(self._root / normalize_separators(text))
         absolute = os.path.realpath(joined) if resolve else os.path.normpath(joined)
         found.append(normalize_separators(absolute))
         try:
