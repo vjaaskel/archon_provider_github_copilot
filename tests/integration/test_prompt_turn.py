@@ -3,6 +3,7 @@
 # Licensed under the MIT License; see the repository LICENSE file.
 
 import asyncio
+from typing import Any
 
 from fakes import (
     FakeSession,
@@ -15,6 +16,7 @@ from fakes import (
     thought,
     tool_complete,
     tool_start,
+    usage,
 )
 from schema_helpers import load_schema
 
@@ -146,3 +148,75 @@ async def test_prompt_during_a_running_turn_is_rejected() -> None:
     await first
 
     assert second["error"]["code"] == -32602
+
+
+async def test_turn_with_tool_loop_reports_summed_tokens_without_cost() -> None:
+    harness = Harness(
+        FakeSession(
+            script=[
+                usage(10, 2),
+                tool_start("t1"),
+                tool_complete("t1"),
+                usage(20, 3, cache_read_tokens=5),
+                delta("ok"),
+                idle(),
+            ]
+        )
+    )
+    session_id = await harness.new_session()
+
+    await harness.call("session/prompt", prompt_params(session_id))
+
+    results = [c for c in harness.writer.chunks() if c["type"] == "result"]
+    assert len(results) == 1
+    assert results[0]["tokens"]["input"] == 30
+    assert results[0]["tokens"]["output"] == 5
+    assert results[0]["tokens"]["cacheRead"] == 5
+    assert "cost" not in results[0]
+    assert "cost" not in results[0]["tokens"]
+
+
+async def test_each_failure_class_yields_one_valid_error_result() -> None:
+    cases: dict[str, dict[str, Any]] = {
+        "auth": {"error_type": "authentication"},
+        "quota_exhausted": {"error_type": "quota"},
+        "rate_limited": {"error_type": "rate_limit", "retry_after_ms": 500},
+        "misconfigured": {"error_type": "configuration"},
+        "unknown": {"error_type": "query", "status_code": 413},
+    }
+    validator = load_schema("ProviderChunkNotification")
+    for expected, kwargs in cases.items():
+        harness = Harness(
+            FakeSession(script=[tool_start("t"), usage(4, 1), error(**kwargs)])
+        )
+        session_id = await harness.new_session()
+
+        await harness.call("session/prompt", prompt_params(session_id))
+
+        results = [c for c in harness.writer.chunks() if c["type"] == "result"]
+        assert len(results) == 1
+        assert results[0]["isError"] is True
+        assert results[0]["failure"]["class"] == expected
+        assert results[0]["tokens"]["input"] == 4
+        assert harness.writer.chunks()[1]["status"] == "failed"
+        for message in harness.writer.messages:
+            validator.validate(message["params"])
+
+
+async def test_failed_send_is_transient_and_error_message_not_leaked() -> None:
+    harness = Harness(FakeSession(send_error=RuntimeError("SECRET-PROMPT")))
+    session_id = await harness.new_session()
+
+    await harness.call("session/prompt", prompt_params(session_id))
+
+    failure = harness.writer.chunks()[-2]["failure"]
+    assert failure == {"class": "transient", "evidence": "stream_ended_without_result"}
+
+
+async def test_error_message_never_reaches_the_result() -> None:
+    harness = Harness(FakeSession(script=[error("SECRET-MESSAGE")]))
+    session_id = await harness.new_session()
+
+    await harness.call("session/prompt", prompt_params(session_id))
+
+    assert "SECRET-MESSAGE" not in str(harness.writer.messages)

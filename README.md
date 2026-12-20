@@ -35,6 +35,18 @@ The descriptor declares one static credential spec (`GitHub Copilot`, kinds
 - Only reads inside the working directory are approved; all other permission requests
   are rejected. Prompts and credentials are never logged.
 
+## Usage and failures
+
+- Every `result` carries `tokens` summed over all `assistant.usage` events of the turn
+  (`total` = input + output + cacheRead + cacheWrite; reasoning is not added), or
+  `tokensUnknown: true` when none arrived. `cost` is never set.
+- A failed turn ends with one `result` with `isError: true` and a `failure`, classified
+  only from structured error fields (never the message): `auth`, `quota_exhausted`,
+  `rate_limited` (with `retryAfterMs` when the SDK gives a valid delay),
+  `misconfigured`, else `unknown`. Request-too-large (HTTP 413) maps to `unknown` with
+  the code in `evidence`; a failed `send()` maps to `transient` with evidence
+  `stream_ended_without_result`. Cancelled turns have no `failure`.
+
 ## Contract pin
 
 Message shapes come from the Archon contract schema at release tag `v0.20.2`

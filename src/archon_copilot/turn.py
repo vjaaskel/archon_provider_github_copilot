@@ -11,6 +11,7 @@ from typing import Any
 from archon_copilot.contract_models import (
     ProviderChunk1,
     ProviderEvent,
+    ProviderFailure,
     ProviderStopReason,
 )
 from archon_copilot.events import (
@@ -21,6 +22,8 @@ from archon_copilot.events import (
     tool_call_id,
     tool_closed,
 )
+from archon_copilot.failures import classify_error
+from archon_copilot.usage import UsageTotals
 
 # Shell output newer than this means the turn still has observed work.
 ACTIVITY_WINDOW_SECONDS = 5.0
@@ -43,7 +46,9 @@ class Turn:
     text_parts: list[str] = field(default_factory=list)
     open_tools: dict[str, ToolCall] = field(default_factory=dict)
     closed_tools: dict[str, ToolCall] = field(default_factory=dict)
-    errored: bool = False
+    usage: UsageTotals = field(default_factory=UsageTotals)
+    failure: ProviderFailure | None = None
+    usage_seen: bool = False
     cancelled: bool = False
     done: bool = False
     inbox: asyncio.Queue[Any] = field(default_factory=asyncio.Queue)
@@ -53,8 +58,8 @@ class Turn:
         """Apply one SDK event and return the chunks to send, in order."""
         kind = event_kind(event)
         call_id = tool_call_id(event)
-        if kind is Kind.ERROR:
-            self.errored = True
+        if kind in (Kind.ERROR, Kind.USAGE):
+            self._record(kind, event.data)
             return []
         if kind is Kind.MESSAGE_DELTA:
             self.text_parts.append(getattr(event.data, "delta_content", "") or "")
@@ -74,6 +79,13 @@ class Turn:
                 return []
             self.closed_tools[tool.tool_call_id] = tool
         return map_event(event)
+
+    def _record(self, kind: Kind, data: Any) -> None:  # noqa: ANN401
+        if kind is Kind.USAGE:
+            self.usage.add(data)
+            self.usage_seen = True
+        elif self.failure is None:
+            self.failure = classify_error(data)
 
     def close_open_tools(self, status: str) -> list[ProviderEvent]:
         """Close every tool call still open, once, with ``status``."""
@@ -95,6 +107,11 @@ class Turn:
         return not self.cancelled and not self.has_observed_work(now)
 
     @property
+    def errored(self) -> bool:
+        """Return whether the turn failed."""
+        return self.failure is not None
+
+    @property
     def stop_reason(self) -> ProviderStopReason:
         """Return how the turn ended."""
         if self.cancelled:
@@ -102,13 +119,19 @@ class Turn:
         return ProviderStopReason.end_turn
 
     def build_result(self) -> ProviderChunk1:
-        """Build the turn's single result; cost and tokens are never set."""
+        """Build the turn's single result; cost is never set."""
         payload: dict[str, Any] = {
             "type": "result",
             "sessionId": self.session_id,
             "text": "".join(self.text_parts),
             "stopReason": self.stop_reason.value,
         }
-        if self.errored:
-            payload["isError"] = True
-        return ProviderChunk1.model_validate(payload)
+        result = ProviderChunk1.model_validate(payload)
+        if self.usage_seen:
+            result.tokens = self.usage.to_token_usage()
+        else:
+            result.tokensUnknown = True
+        if self.failure is not None:
+            result.isError = True
+            result.failure = self.failure
+        return result

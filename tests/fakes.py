@@ -91,8 +91,47 @@ def idle() -> FakeEvent:
     return event("session.idle")
 
 
-def error(message: str = "boom") -> FakeEvent:
-    return event("session.error", error_type="query", message=message)
+def error(
+    message: str = "boom",
+    *,
+    error_type: str = "query",
+    error_code: str | None = None,
+    status_code: int | None = None,
+    retry_after_ms: Any = None,  # noqa: ANN401
+) -> FakeEvent:
+    data: dict[str, Any] = {
+        "error_type": error_type,
+        "error_code": error_code,
+        "status_code": status_code,
+        "message": message,
+    }
+    if retry_after_ms is not None:
+        data["retry_after_ms"] = retry_after_ms
+    return event("session.error", **data)
+
+
+def usage(  # noqa: PLR0913
+    input_tokens: Any = None,  # noqa: ANN401
+    output_tokens: Any = None,  # noqa: ANN401
+    *,
+    reasoning_tokens: Any = None,  # noqa: ANN401
+    cache_read_tokens: Any = None,  # noqa: ANN401
+    cache_write_tokens: Any = None,  # noqa: ANN401
+    model: str = "gpt-test",
+    api_call_id: str | None = None,
+    cost: float | None = 1.5,
+) -> FakeEvent:
+    return event(
+        "assistant.usage",
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        reasoning_tokens=reasoning_tokens,
+        cache_read_tokens=cache_read_tokens,
+        cache_write_tokens=cache_write_tokens,
+        model=model,
+        api_call_id=api_call_id,
+        cost=cost,
+    )
 
 
 @dataclass

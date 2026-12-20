@@ -33,6 +33,7 @@ class Kind(StrEnum):
     COMPACTION_START = "session.compaction_start"
     COMPACTION_COMPLETE = "session.compaction_complete"
     WARNING = "session.warning"
+    USAGE = "assistant.usage"
     ERROR = "session.error"
     IDLE = "session.idle"
 

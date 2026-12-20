@@ -14,6 +14,7 @@ from fakes import (
     tool_output,
     tool_progress,
     tool_start,
+    usage,
 )
 
 
@@ -28,7 +29,7 @@ def feed(turn: Turn, *events: FakeEvent, now: float = 0.0) -> list[dict[str, Any
 
 
 def result(turn: Turn) -> dict[str, Any]:
-    return turn.build_result().model_dump(mode="json", exclude_none=True)
+    return turn.build_result().model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
 def test_text_accumulates_into_result() -> None:
@@ -41,6 +42,7 @@ def test_text_accumulates_into_result() -> None:
         "sessionId": "s",
         "text": "hello",
         "stopReason": "end_turn",
+        "tokensUnknown": True,
     }
 
 
@@ -54,7 +56,44 @@ def test_session_error_sets_error_flag() -> None:
     feed(turn, error())
 
     assert result(turn)["isError"] is True
+    assert turn.errored is True
+    assert result(turn)["failure"]["class"] == "unknown"
     assert "isError" not in result(Turn("s"))
+
+
+def test_first_failure_is_kept() -> None:
+    turn = Turn("s")
+
+    feed(turn, error(error_type="rate_limit"), error(error_type="authentication"))
+
+    assert result(turn)["failure"]["class"] == "rate_limited"
+
+
+def test_cancelled_turn_has_no_failure() -> None:
+    turn = Turn("s")
+    turn.cancelled = True
+
+    assert "failure" not in result(turn)
+
+
+def test_usage_is_summed_and_kept_on_failed_turn() -> None:
+    turn = Turn("s")
+
+    chunks = feed(turn, usage(1, 2), usage(3, 4), error())
+
+    assert chunks == []
+    out = result(turn)
+    assert out["tokens"]["input"] == 4
+    assert out["tokens"]["output"] == 6
+    assert "cost" not in out
+    assert out["isError"] is True
+
+
+def test_tokens_unknown_without_usage_events() -> None:
+    out = result(Turn("s"))
+
+    assert out["tokensUnknown"] is True
+    assert "tokens" not in out
 
 
 def test_cancelled_turn_reports_cancelled_and_never_settles() -> None:

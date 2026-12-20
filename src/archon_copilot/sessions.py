@@ -31,6 +31,7 @@ from archon_copilot.credentials import (
     read_config_str,
 )
 from archon_copilot.events import Chunk, Kind, event_kind
+from archon_copilot.failures import stream_ended
 from archon_copilot.permissions import make_permission_handler
 from archon_copilot.procs import runtime_pid, terminate_descendants
 from archon_copilot.turn import Turn
@@ -230,7 +231,8 @@ class SessionManager:
         try:
             await record.session.send(prompt)
         except Exception:  # noqa: BLE001
-            turn.errored = not turn.cancelled
+            if not turn.cancelled and turn.failure is None:
+                turn.failure = stream_ended()
         else:
             await self._consume(turn)
         if turn.cancelled:
