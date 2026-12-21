@@ -86,7 +86,10 @@ async def diagnose(
 
     cli_ok = _check(_CLI, Status4.ok, "Copilot CLI found")
     try:
-        probe = await probe_client(factory, cli_path=resolved.path)
+        # A PATH hit is not passed on: sessions use the SDK's own runtime then,
+        # and the diagnosis must probe the runtime that sessions will use.
+        explicit = None if resolved.source is CliPathSource.PATH else resolved.path
+        probe = await probe_client(factory, cli_path=explicit)
     except Exception:  # noqa: BLE001
         return ProviderDiagnoseResponse(
             checks=[
