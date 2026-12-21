@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from archon_copilot.contract_models import (
     ProviderCancelNotification,
     ProviderCheckCredentialRequest,
+    ProviderDiagnoseRequest,
     ProviderInitializeRequest,
     ProviderListModelsRequest,
     ProviderNewSessionRequest,
@@ -28,6 +29,7 @@ from archon_copilot.descriptor import (
     PROTOCOL,
     build_initialize_result,
 )
+from archon_copilot.diagnose import diagnose
 from archon_copilot.framing import Message, Oversized
 from archon_copilot.logging import LogEvent, LogLevel
 from archon_copilot.models import list_models
@@ -83,10 +85,23 @@ class StrictCheckCredentialRequest(ProviderCheckCredentialRequest):
     model_config = ConfigDict(extra="forbid")
 
 
+class StrictDiagnoseRequest(ProviderDiagnoseRequest):
+    """Diagnose params that reject undeclared keys."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class StrictListModelsRequest(ProviderListModelsRequest):
     """List-models params that reject undeclared keys."""
 
     model_config = ConfigDict(extra="forbid")
+
+
+_RUNTIME_CALLS: dict[str, tuple[Any, Any]] = {
+    "_archon/check_credential": (StrictCheckCredentialRequest, check_credential),
+    "_archon/diagnose": (StrictDiagnoseRequest, diagnose),
+    "_archon/list_models": (StrictListModelsRequest, list_models),
+}
 
 
 def _encode(message: dict[str, Any]) -> bytes:
@@ -173,14 +188,9 @@ class Dispatcher:
     ) -> bytes:
         if method == "initialize":
             return await self._initialize(request_id, raw)
-        if method == "_archon/check_credential":
-            return await self._call(
-                request_id, raw, StrictCheckCredentialRequest, check_credential
-            )
-        if method == "_archon/list_models":
-            return await self._call(
-                request_id, raw, StrictListModelsRequest, list_models
-            )
+        if method in _RUNTIME_CALLS:
+            request_model, handler = _RUNTIME_CALLS[method]
+            return await self._call(request_id, raw, request_model, handler)
         if method == "session/new":
             return await self._session_call(
                 request_id,
