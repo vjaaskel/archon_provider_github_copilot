@@ -11,6 +11,8 @@ __pycache__
 .coverage
 htmlcov/
 dist/
+build/
+*.spec
 /.github/exploration/
 
 /conformance/.archon/

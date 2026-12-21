@@ -10,6 +10,8 @@ only in the arguments of one probe and is handed to the SDK client in memory.
 
 import asyncio
 import contextlib
+import os
+import shutil
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -25,6 +27,7 @@ METHOD_NOT_FOUND_CODE = -32601
 # Not documented by the SDK; fill in after observing a real runtime.
 AUTH_FORBIDDEN_CODES: frozenset[int] = frozenset()
 _POLICY_DISABLED = "disabled"
+CLI_PATH_ENV = "COPILOT_CLI_PATH"
 
 
 class PolicyLike(Protocol):
@@ -276,9 +279,51 @@ def read_config_list(
     return []
 
 
+class CliPathSource(StrEnum):
+    """Where a resolved Copilot CLI path came from, in precedence order."""
+
+    CONFIG = "config"
+    ENV = "env"
+    PATH = "path"
+
+
+@dataclass(frozen=True)
+class ResolvedCliPath:
+    """A Copilot CLI location and the source that supplied it."""
+
+    path: str
+    source: CliPathSource
+
+
+def resolve_cli_path(
+    assistant_config: Mapping[str, Any] | None,
+    *,
+    env: Mapping[str, str] | None = None,
+    which: Callable[[str], str | None] = shutil.which,
+    search_path: bool = True,
+) -> ResolvedCliPath | None:
+    """Resolve the CLI: ``assistantConfig.cliPath`` > ``COPILOT_CLI_PATH`` > ``PATH``.
+
+    Empty values are ignored. ``search_path=False`` skips the ``PATH`` lookup.
+    """
+    configured = read_config_str(assistant_config, "cliPath")
+    if configured:
+        return ResolvedCliPath(configured, CliPathSource.CONFIG)
+    from_env = (os.environ if env is None else env).get(CLI_PATH_ENV)
+    if from_env:
+        return ResolvedCliPath(from_env, CliPathSource.ENV)
+    if search_path and (found := which("copilot")):
+        return ResolvedCliPath(found, CliPathSource.PATH)
+    return None
+
+
 def read_cli_path(assistant_config: Mapping[str, Any] | None) -> str | None:
-    """Return ``assistantConfig.cliPath`` when it is a non-empty string."""
-    return read_config_str(assistant_config, "cliPath")
+    """Return the explicitly configured CLI path (config, then env var).
+
+    ``PATH`` is left to the SDK's default runtime lookup.
+    """
+    resolved = resolve_cli_path(assistant_config, search_path=False)
+    return resolved.path if resolved else None
 
 
 def _status(state: str, evidence: str | None = None) -> ProviderCheckCredentialResponse:

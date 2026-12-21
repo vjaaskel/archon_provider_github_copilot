@@ -9,7 +9,7 @@ import contextlib
 import json
 import time
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -57,6 +57,9 @@ VENDOR = "github-copilot"
 CANCEL_TIMEOUT_SECONDS = 1.5
 STOP_TIMEOUT_SECONDS = 3.0
 VALID_EFFORTS = frozenset({"low", "medium", "high", "xhigh"})
+
+COALESCE_SECONDS = 0.25
+_TEXT_KINDS = frozenset({"agent_message_chunk", "agent_thought_chunk"})
 
 # Queued to wake a turn that is waiting for an event so it can notice a cancel.
 _WAKE = object()
@@ -161,6 +164,40 @@ def _output_schema(output_format: OutputFormat | None) -> dict[str, Any] | None:
     dumped = output_format.model_dump(mode="json", by_alias=True)
     schema: dict[str, Any] = dumped["schema"]
     return schema
+
+
+class _TextMerger:
+    """Merge consecutive text chunks of one kind; other chunks pass straight through."""
+
+    def __init__(self, emit: Callable[[ProviderEvent], Awaitable[None]]) -> None:
+        self._emit = emit
+        self._pending: tuple[str, str] | None = None
+
+    @property
+    def wait(self) -> float | None:
+        """Seconds to wait for the next event before flushing, None when idle."""
+        return COALESCE_SECONDS if self._pending is not None else None
+
+    async def flush(self) -> None:
+        """Emit the merged text, if any."""
+        if self._pending is None:
+            return
+        kind, text = self._pending
+        self._pending = None
+        await self._emit(ProviderEvent.model_validate({"type": kind, "text": text}))
+
+    async def add(self, chunk: ProviderEvent) -> None:
+        """Merge a text chunk or flush and emit anything else."""
+        body = chunk.model_dump(mode="json", by_alias=True)
+        kind = body.get("type")
+        if kind not in _TEXT_KINDS:
+            await self.flush()
+            await self._emit(chunk)
+            return
+        if self._pending is not None and self._pending[0] != kind:
+            await self.flush()
+        previous = self._pending[1] if self._pending else ""
+        self._pending = (kind, previous + body["text"])
 
 
 class SessionManager:
@@ -384,15 +421,27 @@ class SessionManager:
             await self._consume(turn)
 
     async def _consume(self, turn: Turn) -> None:
-        while not turn.cancelled:
-            event = await turn.inbox.get()
-            if event is _WAKE:
-                continue
-            if event_kind(event) is Kind.IDLE:
-                return
-            await self._emit_all(turn.session_id, turn.process(event, self._clock()))
-            if turn.errored:
-                return
+        # Token-sized deltas are merged into one chunk per short window; hosts
+        # such as `archon chat` render and cap each chunk separately.
+        merger = _TextMerger(lambda chunk: self._emit(turn.session_id, chunk))
+        try:
+            while not turn.cancelled:
+                try:
+                    async with asyncio.timeout(merger.wait):
+                        event = await turn.inbox.get()
+                except TimeoutError:
+                    await merger.flush()
+                    continue
+                if event is _WAKE:
+                    continue
+                if event_kind(event) is Kind.IDLE:
+                    return
+                for chunk in turn.process(event, self._clock()):
+                    await merger.add(chunk)
+                if turn.errored:
+                    return
+        finally:
+            await merger.flush()
 
     async def _abort(self, record: SessionRecord) -> None:
         if record.session is None:

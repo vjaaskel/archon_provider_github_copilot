@@ -8,6 +8,24 @@ EOF), credential and model discovery, and sessions with streamed turns and cance
 The executable is `archon-provider-github-copilot` (provider id `github-copilot`).
 Supported Python: 3.11+.
 
+## Installation
+
+Prerequisites: the GitHub Copilot CLI installed and signed in. If it is not on `PATH`,
+set `assistantConfig.cliPath` or the `COPILOT_CLI_PATH` environment variable
+(precedence: `cliPath`, then `COPILOT_CLI_PATH`, then `PATH`).
+
+```powershell
+archon plugin add vjaaskel/archon_provider_github_copilot@<tag>
+```
+
+Without `@<tag>` the latest GitHub release is installed. Archon verifies the downloaded
+executable against the release `checksums.txt`; the plugin needs Archon `>=0.19.0`.
+Restart a running Archon server after installing or updating.
+
+Supported platforms: Windows x64, Linux x64, Linux arm64 and macOS arm64 (only Windows
+and Linux x64 are validated). Limitations: the binaries are unsigned, so antivirus or OS
+policy may block them, and macOS Intel is unsupported.
+
 ## Credentials and models
 
 The descriptor declares one static credential spec (`GitHub Copilot`, kinds
