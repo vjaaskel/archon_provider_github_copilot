@@ -40,7 +40,7 @@ def test_sha256sum_format_and_order(tmp_path: Path) -> None:
     assert [line.split("  ", 1)[1] for line in lines] == sorted(MODULE.EXPECTED_ASSETS)
     for line in lines:
         assert re.fullmatch(r"[0-9a-f]{64}  \S+", line)
-    first_name = sorted(MODULE.EXPECTED_ASSETS)[0]
+    first_name = min(MODULE.EXPECTED_ASSETS)
     digest = hashlib.sha256(first_name.encode()).hexdigest()
     assert lines[0] == f"{digest}  {first_name}"
 
