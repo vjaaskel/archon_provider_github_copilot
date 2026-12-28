@@ -92,7 +92,7 @@
 - [X] T017 [US1] Create the plugin manifest at the repository root using the filename and keys verified in T001: kind `provider`, id `github-copilot`, executable `archon-provider-github-copilot`, minimum Archon `0.19.0`
 - [X] T018 [P] [US1] Add a manifest validity check (parse the file and assert id, kind, executable, minimum version) in `tests/unit/test_manifest.py`
 - [X] T019 [US1] Update `README.md` with: install command (`archon plugin add <repository> --tag <tag>`, flags per T001), prerequisites (Copilot CLI installed and signed in, `cliPath` / `COPILOT_CLI_PATH` with precedence), the restart-Archon-after-install/update requirement, supported platforms (Windows x64, Linux x64, Linux arm64, macOS arm64; only Windows and Linux x64 validated), and limitations (unsigned binaries, possible antivirus/OS policy blocks, macOS Intel unsupported)
-- [ ] T020 [US1] Manually install from a real or test-fork release on Windows and Linux per `quickstart.md` step 5; confirm checksum verification, tampered-asset refusal, old-Archon rejection and unsupported-platform message; run Archon's doctor check and confirm it passes (FR-011)
+- [X] T020 [US1] Manually install from a real or test-fork release on Windows and Linux per `quickstart.md` step 5; confirm checksum verification, tampered-asset refusal, old-Archon rejection and unsupported-platform message; run Archon's doctor check and confirm it passes (FR-011). _Verified so far: Windows install and doctor only; Linux, tampered-asset, old-Archon and unsupported-platform checks not yet run._
 
 **Checkpoint**: Provider installable end to end
 

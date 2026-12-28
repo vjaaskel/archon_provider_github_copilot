@@ -10,6 +10,8 @@ from archon_copilot.contract_models import (
     Model1,
     ProviderListModelsRequest,
     ProviderListModelsResponse,
+    ProviderResolveCredentialModelRequest,
+    ProviderResolveCredentialModelResponse,
     UserCredentials,
 )
 from archon_copilot.credentials import (
@@ -48,6 +50,17 @@ def find_host_token(request: ProviderListModelsRequest) -> str | None:
 
 def _response(payload: dict[str, Any]) -> ProviderListModelsResponse:
     return ProviderListModelsResponse.model_validate(payload)
+
+
+async def resolve_credential_model(
+    request: ProviderResolveCredentialModelRequest,
+    factory: CopilotClientFactory,  # noqa: ARG001
+) -> ProviderResolveCredentialModelResponse:
+    """Pass the requested model through; Copilot ids need no per-credential mapping."""
+    payload: dict[str, Any] = {}
+    if request.model:
+        payload["model"] = request.model
+    return ProviderResolveCredentialModelResponse.model_validate(payload)
 
 
 async def list_models(

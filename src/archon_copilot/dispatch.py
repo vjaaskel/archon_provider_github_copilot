@@ -5,6 +5,7 @@
 """JSON-RPC routing and error mapping."""
 
 import json
+import re
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol, TypeVar
@@ -19,6 +20,7 @@ from archon_copilot.contract_models import (
     ProviderListModelsRequest,
     ProviderNewSessionRequest,
     ProviderPromptRequest,
+    ProviderResolveCredentialModelRequest,
     ProviderRpcMessage,
     ProviderRpcMessage1,
     ProviderRpcMessage2,
@@ -32,7 +34,7 @@ from archon_copilot.descriptor import (
 from archon_copilot.diagnose import diagnose
 from archon_copilot.framing import Message, Oversized
 from archon_copilot.logging import LogEvent, LogLevel
-from archon_copilot.models import list_models
+from archon_copilot.models import list_models, resolve_credential_model
 from archon_copilot.sessions import (
     InvalidConfigError,
     SessionBusyError,
@@ -97,11 +99,31 @@ class StrictListModelsRequest(ProviderListModelsRequest):
     model_config = ConfigDict(extra="forbid")
 
 
+class StrictResolveCredentialModelRequest(ProviderResolveCredentialModelRequest):
+    """Resolve-credential-model params that reject undeclared keys."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
 _RUNTIME_CALLS: dict[str, tuple[Any, Any]] = {
+    "_archon/resolve_credential_model": (
+        StrictResolveCredentialModelRequest,
+        resolve_credential_model,
+    ),
     "_archon/check_credential": (StrictCheckCredentialRequest, check_credential),
     "_archon/diagnose": (StrictDiagnoseRequest, diagnose),
     "_archon/list_models": (StrictListModelsRequest, list_models),
 }
+
+
+_PROTOCOL_METHOD = re.compile(r"(?:_archon|session)/[a-z_]{1,64}")
+
+
+def _unknown_method_text(method: str) -> str:
+    """Name the method only when it is a protocol method, never arbitrary input."""
+    if _PROTOCOL_METHOD.fullmatch(method):
+        return f"Method not found: {method}"
+    return "Method not found"
 
 
 def _encode(message: dict[str, Any]) -> bytes:
@@ -203,7 +225,7 @@ class Dispatcher:
                 request_id, raw, ProviderPromptRequest, self._sessions.run_turn
             )
         await self._log.emit(LogLevel.WARN, LogEvent.UNKNOWN_METHOD)
-        return _error(request_id, METHOD_NOT_FOUND, "Method not found")
+        return _error(request_id, METHOD_NOT_FOUND, _unknown_method_text(method))
 
     async def _session_call(
         self,
