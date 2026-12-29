@@ -1,0 +1,61 @@
+# Smoke workflow for the github-copilot provider. Driven by scripts/run_smoke.py,
+# which cancels the run during the `long_turn` node and then resumes it.
+# Real model turns: running it consumes Copilot tokens.
+name: smoke-github-copilot
+description: "End-to-end smoke test for the github-copilot provider."
+provider: github-copilot
+
+nodes:
+  - id: write_file
+    prompt: "Create a file named smoke.txt in the current directory containing exactly: smoke-ok"
+    idle_timeout: 120000
+
+  - id: read_back
+    bash: |
+      content=$(cat smoke.txt)
+      if [ "$content" != "smoke-ok" ]; then
+        echo "FAIL: smoke.txt contained: $content"
+        exit 1
+      fi
+      echo "PASS: read back smoke-ok"
+    depends_on: [ write_file ]
+
+  - id: structured
+    prompt: "Classify this input as 'math' or 'text': '2+2=4'. Return JSON only."
+    output_format:
+      type: object
+      properties:
+        category:
+          type: string
+          enum: [ "math", "text" ]
+      required: [ "category" ]
+      additionalProperties: false
+    idle_timeout: 120000
+    depends_on: [ read_back ]
+
+  # Tells the driver the cancellable turn is about to start.
+  - id: mark_long_turn
+    bash: |
+      touch "$SMOKE_DIR/long-turn.marker"
+      echo started
+    depends_on: [ structured ]
+
+  - id: long_turn
+    prompt: "Count slowly from 1 to 200, one number per line, and explain each number in one sentence."
+    idle_timeout: 300000
+    depends_on: [ mark_long_turn ]
+
+  - id: after_resume
+    prompt: "Reply with the single word: resumed"
+    idle_timeout: 120000
+    depends_on: [ long_turn ]
+
+  - id: assert
+    bash: |
+      out=$after_resume.output
+      if [ -z "$out" ]; then
+        echo "FAIL: after_resume returned empty output"
+        exit 1
+      fi
+      echo "PASS: after_resume=$out"
+    depends_on: [ after_resume ]

@@ -41,7 +41,6 @@ from archon_copilot.sessions import (
     SessionCreateError,
     SessionManager,
     UnknownSessionError,
-    UnsupportedRequestError,
 )
 from archon_copilot.writer import MessageWriter
 
@@ -56,7 +55,6 @@ RequestT = TypeVar("RequestT", bound=BaseModel)
 _INVALID_PARAMS_MESSAGES: dict[type[Exception], str] = {
     UnknownSessionError: "Unknown session",
     SessionBusyError: "Session already has a turn",
-    UnsupportedRequestError: "Unsupported request",
     InvalidConfigError: "Invalid configuration",
 }
 

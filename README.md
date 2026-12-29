@@ -55,7 +55,13 @@ The descriptor declares one static credential spec (`GitHub Copilot`, kinds
   blank or malformed id still succeeds with a provider-generated id; its first
   `session/prompt` makes no model call and returns one `result` with
   `sessionNotFound: true` (no `settled`), after which the host starts a fresh session.
-  Other resume failures are `-32603`. `forkSession: true` is rejected with `-32602`.
+  Other resume failures are `-32603`.
+- **Fork**: `resumeSessionId` with `forkSession: true` forks the source session through
+  the Copilot SDK's experimental `sessions.fork` RPC, resumes the copy and reports the
+  copy's id; the source conversation is unchanged. A failing fork or resume is `-32603`;
+  it never falls back to a fresh session or to the source. Needs the Copilot CLI and SDK
+  versions the provider is tested with (SDK 1.0.35, CLI 1.0.129 or newer); each fork adds
+  one `session.info` notice event to the source session's log.
 - Prompts and credentials are never logged.
 
 ## Tool permissions and protected paths

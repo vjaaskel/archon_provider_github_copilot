@@ -36,7 +36,7 @@ from archon_copilot.credentials import (
 )
 from archon_copilot.events import Chunk, Kind, event_kind
 from archon_copilot.failures import stream_ended
-from archon_copilot.logging import LogEmitter
+from archon_copilot.logging import LogEmitter, LogEvent, LogLevel
 from archon_copilot.permissions import (
     DenialReporter,
     PathPolicy,
@@ -75,10 +75,6 @@ class SessionBusyError(RuntimeError):
 
 class SessionCreateError(RuntimeError):
     """The Copilot session could not be created."""
-
-
-class UnsupportedRequestError(ValueError):
-    """The request asks for something this provider does not support."""
 
 
 class InvalidConfigError(ValueError):
@@ -220,8 +216,6 @@ class SessionManager:
     ) -> ProviderNewSessionResponse:
         """Open a Copilot session for ``request``; never replaces the system message."""
         asked = request.field_meta.archon.request
-        if asked.forkSession:
-            raise UnsupportedRequestError
         node, assistant = asked.nodeConfig, asked.assistantConfig
         model = _first(
             asked.model,
@@ -265,6 +259,8 @@ class SessionManager:
             await client.start()
             if resume_id is None:
                 session = await client.create_session(**options)
+            elif asked.forkSession:
+                session = await self._fork_and_resume(client, resume_id, options)
             else:
                 session = await self._resume(client, resume_id, options)
         except Exception as error:
@@ -287,22 +283,45 @@ class SessionManager:
         )
         return ProviderNewSessionResponse(sessionId=session.session_id)
 
-    async def _resume(
-        self, client: CopilotClientLike, session_id: str, options: dict[str, Any]
-    ) -> SessionLike | None:
-        """Resume ``session_id``; None means it does not exist, decided by type only."""
+    async def _exists(self, client: CopilotClientLike, session_id: str) -> bool:
+        """Return whether ``session_id`` exists, decided by type only."""
         # The SDK import is slow; defer it so the handshake starts quickly.
         from copilot._jsonrpc import JsonRpcError  # noqa: PLC0415
 
         if not session_id.strip():
-            return None
+            return False
         try:
             metadata = await client.get_session_metadata(session_id)
         except JsonRpcError:
-            return None
-        if metadata is None:
+            return False
+        return metadata is not None
+
+    async def _resume(
+        self, client: CopilotClientLike, session_id: str, options: dict[str, Any]
+    ) -> SessionLike | None:
+        """Resume ``session_id``; None means it does not exist."""
+        if not await self._exists(client, session_id):
             return None
         return await client.resume_session(session_id, **options)
+
+    async def _fork_and_resume(
+        self, client: CopilotClientLike, session_id: str, options: dict[str, Any]
+    ) -> SessionLike | None:
+        """Resume a copy of ``session_id``; None means the source does not exist.
+
+        The source session is left unchanged. A failing fork or resume raises; it
+        never falls back to a fresh session or to the source itself.
+        """
+        from copilot.generated.rpc import SessionsForkRequest  # noqa: PLC0415
+
+        if not await self._exists(client, session_id):
+            return None
+        await self._log.emit(LogLevel.INFO, LogEvent.FORK_STARTED)
+        forked = await client.rpc.sessions.fork(
+            SessionsForkRequest(session_id=session_id)
+        )
+        await self._log.emit(LogLevel.INFO, LogEvent.FORK_COMPLETED)
+        return await client.resume_session(forked.session_id, **options)
 
     async def _register_stub(
         self,

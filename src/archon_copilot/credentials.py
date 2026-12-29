@@ -88,6 +88,29 @@ class SessionLike(Protocol):
         """Release the session."""
 
 
+class ForkResultLike(Protocol):
+    """The part of an SDK fork result that this provider reads."""
+
+    @property
+    def session_id(self) -> str:
+        """Return the id of the new forked session."""
+
+
+class SessionsApiLike(Protocol):
+    """The experimental session RPC group of the SDK client."""
+
+    async def fork(self, params: Any) -> ForkResultLike:  # noqa: ANN401
+        """Create a new session holding a copy of a persisted session."""
+
+
+class RpcLike(Protocol):
+    """The typed server RPC of the SDK client."""
+
+    @property
+    def sessions(self) -> SessionsApiLike:
+        """Return the session RPC group."""
+
+
 class CopilotClientLike(Protocol):
     """The subset of the SDK ``CopilotClient`` that this provider uses."""
 
@@ -124,6 +147,10 @@ class CopilotClientLike(Protocol):
         streaming: Any = None,  # noqa: ANN401
     ) -> SessionLike:
         """Resume an earlier conversation session."""
+
+    @property
+    def rpc(self) -> RpcLike:
+        """Return the typed server RPC (connected clients only)."""
 
     async def get_session_metadata(self, session_id: str) -> Any | None:  # noqa: ANN401
         """Return the stored metadata of a session, or None if it does not exist."""

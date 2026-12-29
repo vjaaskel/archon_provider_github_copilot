@@ -106,12 +106,12 @@
 
 ### Implementation for User Story 4
 
-- [ ] T021 [P] [US4] Parameterise the conformance suite in `conformance/setup.ts` (and any test files that spawn the provider) to read a provider command from an environment variable, defaulting to `uv run archon-provider-github-copilot`
-- [ ] T022 [P] [US4] Create `smoke/smoke-github-copilot.yaml`, an Archon workflow on provider `github-copilot` with nodes: write a file, bash node reading it back, structured-output node validated by a JSON schema, a long cancellable turn, and a resume node
-- [ ] T023 [US4] Add `scripts/run_smoke.py` driving the smoke workflow, cancelling the long turn mid-way and resuming the session (a workflow cannot cancel itself), exiting non-zero on any failed step
-- [ ] T024 [US4] Add `scripts/scan_logs_for_secrets.py` that fails when captured logs, stderr or diagnostics contain the injected test token or the smoke prompt text (SC-005); add `tests/unit/test_scan_logs.py` proving it detects both
-- [ ] T025 [US4] Extend `.github/workflows/ci.yml` with jobs on `windows-latest` and `ubuntu-latest`: build the executable, run conformance in-process and against the executable (`bun test` in `conformance/`), run the smoke workflow (requires a Copilot token secret; skip for forks), then run the log scan
-- [ ] T026 [US4] Confirm only capabilities with passing conformance cases are declared in `src/archon_copilot/descriptor.py` (FR-014); adjust nothing unless a case fails
+- [X] T021 [P] [US4] Parameterise the conformance suite in `conformance/setup.ts` (and any test files that spawn the provider) to read a provider command from an environment variable, defaulting to `uv run archon-provider-github-copilot`
+- [X] T022 [P] [US4] Create `smoke/smoke-github-copilot.yaml`, an Archon workflow on provider `github-copilot` with nodes: write a file, bash node reading it back, structured-output node validated by a JSON schema, a long cancellable turn, and a resume node _Run locally only, not in CI (consumes tokens)._
+- [X] T023 [US4] Add `scripts/run_smoke.py` driving the smoke workflow, cancelling the long turn mid-way and resuming the session (a workflow cannot cancel itself), exiting non-zero on any failed step _Run locally only, not in CI (consumes tokens)._
+- [X] T024 [US4] Add `scripts/scan_logs_for_secrets.py` that fails when captured logs, stderr or diagnostics contain the injected test token or the smoke prompt text (SC-005); add `tests/unit/test_scan_logs.py` proving it detects both
+- [X] T025 [US4] Extend `.github/workflows/ci.yml` with jobs on `windows-latest` and `ubuntu-latest`: build the executable, run conformance in-process and against the executable (`bun test` in `conformance/`), run the smoke workflow (skipped per user decision), then run the log scan, then run the log scan
+- [X] T026 [US4] Confirm only capabilities with passing conformance cases are declared in `src/archon_copilot/descriptor.py` (FR-014); adjust nothing unless a case fails
 
 **Checkpoint**: Validation pipeline green on both platforms
 
