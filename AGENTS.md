@@ -48,6 +48,12 @@ early-stage stub.
    - Generated `contract_models.py` is excluded from ruff and mypy; never
      hand-edit it.
 
+6. The smoke test (`.\.venv\Scripts\python.exe scripts\run_smoke.py`, workflow in
+   `smoke/smoke-github-copilot.yaml`) runs real Copilot turns through Archon and consumes
+   tokens. It needs the Archon CLI (`ARCHON_CLI` overrides `archon`) and a Copilot login,
+   and is not part of CI. Run it after important or large changes (provider
+   behaviour, turn lifecycle, packaging); do not run it after minor changes.
+
 ## Agent Skills
 
 - When editing Python files, load `nls-python`.

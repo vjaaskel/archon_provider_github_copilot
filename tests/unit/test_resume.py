@@ -7,7 +7,16 @@ import asyncio
 import pytest
 from copilot._jsonrpc import JsonRpcError
 
-from fakes import FakeClient, FakeSession, Harness, delta, error, idle, prompt_params
+from fakes import (
+    FakeClient,
+    FakeSession,
+    Harness,
+    delta,
+    error,
+    idle,
+    new_session_params,
+    prompt_params,
+)
 
 NOT_FOUND_RESULT = {
     "type": "result",
@@ -171,20 +180,66 @@ async def test_other_failures_are_create_errors_never_not_found(
     assert harness.client.force_stop_calls == 1
 
 
-@pytest.mark.parametrize("resume_id", [None, "old-1"])
-async def test_fork_is_rejected_before_any_client_work(resume_id: str | None) -> None:
-    harness = known_harness()
-    request: dict[str, object] = {"prompt": "x", "cwd": "/w", "forkSession": True}
-    if resume_id:
-        request["resumeSessionId"] = resume_id
+def fork_harness() -> tuple[Harness, FakeSession, FakeSession]:
+    source = FakeSession("src-1")
+    copy = FakeSession("copy-1", script=[delta("hi"), idle()])
+    client = FakeClient(known_sessions={"src-1": source}, fork_targets={"src-1": copy})
+    return Harness(client=client), source, copy
+
+
+async def test_fork_resumes_a_copy_and_reports_its_id() -> None:
+    harness, source, copy = fork_harness()
+
+    session_id = await harness.new_session(
+        resumeSessionId="src-1", forkSession=True, model="gpt-test"
+    )
+    await harness.call("session/prompt", prompt_params(session_id))
+
+    assert session_id == "copy-1"
+    assert harness.client.fork_calls == ["src-1"]
+    (call,) = harness.client.resume_calls
+    assert call["session_id"] == "copy-1"
+    assert call["model"] == "gpt-test"
+    assert source.prompts == []
+    assert len(copy.prompts) == 1
+    result = next(c for c in harness.writer.chunks() if c["type"] == "result")
+    assert result["sessionId"] == "copy-1"
+
+
+async def test_fork_without_resume_id_creates_a_fresh_session() -> None:
+    harness, _, _ = fork_harness()
+
+    await harness.new_session(forkSession=True)
+
+    assert harness.client.fork_calls == []
+    assert len(harness.client.create_calls) == 1
+
+
+async def test_fork_of_unknown_source_is_session_not_found() -> None:
+    harness, _, _ = fork_harness()
+
+    session_id = await harness.new_session(resumeSessionId="gone", forkSession=True)
+    await harness.call("session/prompt", prompt_params(session_id))
+
+    assert harness.client.fork_calls == []
+    assert harness.writer.chunks()[0] == NOT_FOUND_RESULT
+
+
+@pytest.mark.parametrize("failing", ["fork", "resume"])
+async def test_failed_fork_never_falls_back(failing: str) -> None:
+    harness, _, _ = fork_harness()
+    boom = JsonRpcError(-32603, "boom")
+    if failing == "fork":
+        harness.client.fork_error = boom
+    else:
+        harness.client.resume_error = boom
 
     response = await harness.call(
         "session/new",
-        {"cwd": "/w", "mcpServers": [], "_meta": {"archon": {"request": request}}},
+        new_session_params(resumeSessionId="src-1", forkSession=True),
     )
 
-    assert response["error"] == {"code": -32602, "message": "Unsupported request"}
-    assert harness.factory.calls == []
-    assert harness.client.metadata_calls == []
-    assert harness.client.resume_calls == []
+    assert response["error"]["message"] == "Could not create the session"
     assert harness.client.create_calls == []
+    assert harness.client.resume_calls == []
+    assert harness.client.force_stop_calls == 1

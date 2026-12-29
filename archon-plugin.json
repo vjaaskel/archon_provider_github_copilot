@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "kind": "provider",
+  "name": "github-copilot",
+  "description": "Runs Archon workflow nodes on GitHub Copilot.",
+  "executable": "archon-provider-github-copilot",
+  "compatibility": {
+    "archon": ">=0.19.0"
+  }
+}

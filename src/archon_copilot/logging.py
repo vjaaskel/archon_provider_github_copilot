@@ -31,6 +31,8 @@ class LogEvent(StrEnum):
     UNKNOWN_METHOD = "unknown_method"
     INVALID_PARAMS = "invalid_params"
     TOOL_DENIED = "tool_denied"
+    FORK_STARTED = "fork_started"
+    FORK_COMPLETED = "fork_completed"
 
 
 _MESSAGES = {
@@ -40,6 +42,8 @@ _MESSAGES = {
     LogEvent.UNKNOWN_METHOD: "Rejected a request for an unsupported method",
     LogEvent.INVALID_PARAMS: "Rejected a request with invalid params",
     LogEvent.TOOL_DENIED: "Denied a tool call",
+    LogEvent.FORK_STARTED: "Forking a session",
+    LogEvent.FORK_COMPLETED: "Forked a session",
 }
 
 

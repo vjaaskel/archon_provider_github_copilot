@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { connectProvider, type ConnectedProvider } from '@archon/provider-contract/plugin';
+import { PROVIDER_COMMAND } from './provider';
 
 // The first request starts a real Copilot runtime, which can exceed Bun's 5 s default.
 setDefaultTimeout(30_000);
@@ -7,7 +8,7 @@ setDefaultTimeout(30_000);
 const CHECK_STATES = ['usable', 'not_connected', 'unusable', 'check_failed'];
 const MODEL_STATES = ['models', 'not_connected', 'unsupported', 'failed'];
 
-const proc = Bun.spawn(['uv', 'run', '--no-sync', 'archon-provider-github-copilot'], {
+const proc = Bun.spawn(PROVIDER_COMMAND, {
   cwd: '..',
   stdin: 'pipe',
   stdout: 'pipe',

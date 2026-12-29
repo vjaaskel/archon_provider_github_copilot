@@ -205,6 +205,21 @@ class FakeClient:
     resume_error: BaseException | None = None
     metadata_error: BaseException | None = None
     metadata_calls: list[str] = field(default_factory=list)
+    fork_calls: list[str] = field(default_factory=list)
+    fork_error: BaseException | None = None
+    fork_targets: dict[str, FakeSession] = field(default_factory=dict)
+
+    @property
+    def rpc(self) -> SimpleNamespace:
+        return SimpleNamespace(sessions=SimpleNamespace(fork=self._fork))
+
+    async def _fork(self, params: Any) -> SimpleNamespace:  # noqa: ANN401
+        if self.fork_error is not None:
+            raise self.fork_error
+        self.fork_calls.append(params.session_id)
+        copy = self.fork_targets[params.session_id]
+        self.known_sessions[copy.session_id] = copy
+        return SimpleNamespace(session_id=copy.session_id)
 
     @property
     def _cli_process(self) -> SimpleNamespace | None:

@@ -44,3 +44,38 @@ jobs:
           bun run setup
           bun install
           bun test
+
+  conformance-executable:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install 3.11
+      - run: uv sync --group build --python 3.11
+      - run: uv run python scripts/build_executable.py
+      - uses: oven-sh/setup-bun@v2
+      - working-directory: conformance
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+        run: |
+          bun run setup
+          bun install
+          suffix=""
+          if [ "$RUNNER_OS" = "Windows" ]; then suffix=".exe"; fi
+          arch=x64
+          os=linux
+          if [ "$RUNNER_OS" = "Windows" ]; then os=windows; fi
+          export PROVIDER_COMMAND="$PWD/../dist/archon-provider-github-copilot-$os-$arch$suffix"
+          bun test 2>&1 | tee ../conformance.log
+      - name: Scan logs for secrets
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+        run: |
+          uv run python scripts/scan_logs_for_secrets.py conformance.log --needle "$COPILOT_GITHUB_TOKEN"

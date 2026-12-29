@@ -9,7 +9,7 @@ import contextlib
 import json
 import time
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -36,7 +36,7 @@ from archon_copilot.credentials import (
 )
 from archon_copilot.events import Chunk, Kind, event_kind
 from archon_copilot.failures import stream_ended
-from archon_copilot.logging import LogEmitter
+from archon_copilot.logging import LogEmitter, LogEvent, LogLevel
 from archon_copilot.permissions import (
     DenialReporter,
     PathPolicy,
@@ -58,6 +58,9 @@ CANCEL_TIMEOUT_SECONDS = 1.5
 STOP_TIMEOUT_SECONDS = 3.0
 VALID_EFFORTS = frozenset({"low", "medium", "high", "xhigh"})
 
+COALESCE_SECONDS = 0.25
+_TEXT_KINDS = frozenset({"agent_message_chunk", "agent_thought_chunk"})
+
 # Queued to wake a turn that is waiting for an event so it can notice a cancel.
 _WAKE = object()
 
@@ -72,10 +75,6 @@ class SessionBusyError(RuntimeError):
 
 class SessionCreateError(RuntimeError):
     """The Copilot session could not be created."""
-
-
-class UnsupportedRequestError(ValueError):
-    """The request asks for something this provider does not support."""
 
 
 class InvalidConfigError(ValueError):
@@ -163,6 +162,40 @@ def _output_schema(output_format: OutputFormat | None) -> dict[str, Any] | None:
     return schema
 
 
+class _TextMerger:
+    """Merge consecutive text chunks of one kind; other chunks pass straight through."""
+
+    def __init__(self, emit: Callable[[ProviderEvent], Awaitable[None]]) -> None:
+        self._emit = emit
+        self._pending: tuple[str, str] | None = None
+
+    @property
+    def wait(self) -> float | None:
+        """Seconds to wait for the next event before flushing, None when idle."""
+        return COALESCE_SECONDS if self._pending is not None else None
+
+    async def flush(self) -> None:
+        """Emit the merged text, if any."""
+        if self._pending is None:
+            return
+        kind, text = self._pending
+        self._pending = None
+        await self._emit(ProviderEvent.model_validate({"type": kind, "text": text}))
+
+    async def add(self, chunk: ProviderEvent) -> None:
+        """Merge a text chunk or flush and emit anything else."""
+        body = chunk.model_dump(mode="json", by_alias=True)
+        kind = body.get("type")
+        if kind not in _TEXT_KINDS:
+            await self.flush()
+            await self._emit(chunk)
+            return
+        if self._pending is not None and self._pending[0] != kind:
+            await self.flush()
+        previous = self._pending[1] if self._pending else ""
+        self._pending = (kind, previous + body["text"])
+
+
 class SessionManager:
     """Create sessions, run and cancel turns, and stream chunks to the host."""
 
@@ -183,8 +216,6 @@ class SessionManager:
     ) -> ProviderNewSessionResponse:
         """Open a Copilot session for ``request``; never replaces the system message."""
         asked = request.field_meta.archon.request
-        if asked.forkSession:
-            raise UnsupportedRequestError
         node, assistant = asked.nodeConfig, asked.assistantConfig
         model = _first(
             asked.model,
@@ -228,6 +259,8 @@ class SessionManager:
             await client.start()
             if resume_id is None:
                 session = await client.create_session(**options)
+            elif asked.forkSession:
+                session = await self._fork_and_resume(client, resume_id, options)
             else:
                 session = await self._resume(client, resume_id, options)
         except Exception as error:
@@ -250,22 +283,45 @@ class SessionManager:
         )
         return ProviderNewSessionResponse(sessionId=session.session_id)
 
-    async def _resume(
-        self, client: CopilotClientLike, session_id: str, options: dict[str, Any]
-    ) -> SessionLike | None:
-        """Resume ``session_id``; None means it does not exist, decided by type only."""
+    async def _exists(self, client: CopilotClientLike, session_id: str) -> bool:
+        """Return whether ``session_id`` exists, decided by type only."""
         # The SDK import is slow; defer it so the handshake starts quickly.
         from copilot._jsonrpc import JsonRpcError  # noqa: PLC0415
 
         if not session_id.strip():
-            return None
+            return False
         try:
             metadata = await client.get_session_metadata(session_id)
         except JsonRpcError:
-            return None
-        if metadata is None:
+            return False
+        return metadata is not None
+
+    async def _resume(
+        self, client: CopilotClientLike, session_id: str, options: dict[str, Any]
+    ) -> SessionLike | None:
+        """Resume ``session_id``; None means it does not exist."""
+        if not await self._exists(client, session_id):
             return None
         return await client.resume_session(session_id, **options)
+
+    async def _fork_and_resume(
+        self, client: CopilotClientLike, session_id: str, options: dict[str, Any]
+    ) -> SessionLike | None:
+        """Resume a copy of ``session_id``; None means the source does not exist.
+
+        The source session is left unchanged. A failing fork or resume raises; it
+        never falls back to a fresh session or to the source itself.
+        """
+        from copilot.generated.rpc import SessionsForkRequest  # noqa: PLC0415
+
+        if not await self._exists(client, session_id):
+            return None
+        await self._log.emit(LogLevel.INFO, LogEvent.FORK_STARTED)
+        forked = await client.rpc.sessions.fork(
+            SessionsForkRequest(session_id=session_id)
+        )
+        await self._log.emit(LogLevel.INFO, LogEvent.FORK_COMPLETED)
+        return await client.resume_session(forked.session_id, **options)
 
     async def _register_stub(
         self,
@@ -384,15 +440,27 @@ class SessionManager:
             await self._consume(turn)
 
     async def _consume(self, turn: Turn) -> None:
-        while not turn.cancelled:
-            event = await turn.inbox.get()
-            if event is _WAKE:
-                continue
-            if event_kind(event) is Kind.IDLE:
-                return
-            await self._emit_all(turn.session_id, turn.process(event, self._clock()))
-            if turn.errored:
-                return
+        # Token-sized deltas are merged into one chunk per short window; hosts
+        # such as `archon chat` render and cap each chunk separately.
+        merger = _TextMerger(lambda chunk: self._emit(turn.session_id, chunk))
+        try:
+            while not turn.cancelled:
+                try:
+                    async with asyncio.timeout(merger.wait):
+                        event = await turn.inbox.get()
+                except TimeoutError:
+                    await merger.flush()
+                    continue
+                if event is _WAKE:
+                    continue
+                if event_kind(event) is Kind.IDLE:
+                    return
+                for chunk in turn.process(event, self._clock()):
+                    await merger.add(chunk)
+                if turn.errored:
+                    return
+        finally:
+            await merger.flush()
 
     async def _abort(self, record: SessionRecord) -> None:
         if record.session is None:

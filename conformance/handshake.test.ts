@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { connectProvider, type ConnectedProvider } from '@archon/provider-contract/plugin';
+import { PROVIDER_COMMAND } from './provider';
 
 // Provider id under test; a single constant in case Archon rejects it.
 const PROVIDER_ID = 'github-copilot';
 
-const proc = Bun.spawn(['uv', 'run', '--no-sync', 'archon-provider-github-copilot'], {
+const proc = Bun.spawn(PROVIDER_COMMAND, {
   cwd: '..',
   stdin: 'pipe',
   stdout: 'pipe',

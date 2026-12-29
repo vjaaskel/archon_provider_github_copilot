@@ -46,7 +46,7 @@ def test_descriptor_declares_best_effort_structured_output_without_correction() 
 def test_descriptor_declares_only_honest_capabilities() -> None:
     capabilities: dict[str, Any] = build_descriptor()["capabilities"]
 
-    assert not capabilities.get("sessionFork")
+    assert capabilities["sessionFork"] is True
     for name in ("hooks", "mcp", "skills", "costControl", "costReporting"):
         assert capabilities[name] is False
     assert capabilities["structuredOutput"] in {"best-effort", False}

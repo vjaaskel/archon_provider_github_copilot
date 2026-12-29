@@ -49,10 +49,13 @@ async def test_file_writing_turn_streams_in_order_then_result_then_settled() -> 
         "compaction",
         "warning",
         "agent_message_chunk",
-        "agent_message_chunk",
         "result",
         "settled",
     ]
+    message = next(
+        c for c in harness.writer.chunks() if c["type"] == "agent_message_chunk"
+    )
+    assert message["text"] == "Wrote it."
     result = harness.writer.chunks()[-2]
     assert result["text"] == "Wrote it."
     assert result["sessionId"] == session_id

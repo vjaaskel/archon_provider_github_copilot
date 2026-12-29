@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { connectProvider, type ConnectedProvider } from '@archon/provider-contract/plugin';
+import { PROVIDER_COMMAND } from './provider';
 
 // A real model turn can take well over Bun's 5 s default.
 setDefaultTimeout(120_000);
 
-const proc = Bun.spawn(['uv', 'run', '--no-sync', 'archon-provider-github-copilot'], {
+const proc = Bun.spawn(PROVIDER_COMMAND, {
   cwd: '..',
   stdin: 'pipe',
   stdout: 'pipe',

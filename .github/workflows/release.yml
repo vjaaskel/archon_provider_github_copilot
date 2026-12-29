@@ -1,0 +1,59 @@
+name: Release
+
+on:
+  push:
+    tags: [ "v*" ]
+
+env:
+  UV_PYTHON: "3.11"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-latest ]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install 3.11
+      - run: uv sync --group build --python 3.11
+      - run: uv run python scripts/build_executable.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: executable-${{ matrix.os }}
+          path: dist/archon-provider-github-copilot-*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          pattern: executable-*
+          merge-multiple: true
+      - name: Verify exactly four assets
+        run: |
+          count=$(ls release | wc -l)
+          if [ "$count" -ne 4 ]; then
+            echo "expected 4 assets, found $count" >&2
+            ls release >&2
+            exit 1
+          fi
+      - run: uv run --no-project python scripts/make_checksums.py release
+      - name: Verify checksums
+        working-directory: release
+        run: sha256sum -c checksums.txt
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/* --title "$GITHUB_REF_NAME" --generate-notes

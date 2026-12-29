@@ -8,6 +8,24 @@ EOF), credential and model discovery, and sessions with streamed turns and cance
 The executable is `archon-provider-github-copilot` (provider id `github-copilot`).
 Supported Python: 3.11+.
 
+## Installation
+
+Prerequisites: the GitHub Copilot CLI installed and signed in. If it is not on `PATH`,
+set `assistantConfig.cliPath` or the `COPILOT_CLI_PATH` environment variable
+(precedence: `cliPath`, then `COPILOT_CLI_PATH`, then `PATH`).
+
+```powershell
+archon plugin add vjaaskel/archon_provider_github_copilot@<tag>
+```
+
+Without `@<tag>` the latest GitHub release is installed. Archon verifies the downloaded
+executable against the release `checksums.txt`; the plugin needs Archon `>=0.19.0`.
+Restart a running Archon server after installing or updating.
+
+Supported platforms: Windows x64, Linux x64, Linux arm64 and macOS arm64 (only Windows
+and Linux x64 are validated). Limitations: the binaries are unsigned, so antivirus or OS
+policy may block them, and macOS Intel is unsupported.
+
 ## Credentials and models
 
 The descriptor declares one static credential spec (`GitHub Copilot`, kinds
@@ -37,7 +55,13 @@ The descriptor declares one static credential spec (`GitHub Copilot`, kinds
   blank or malformed id still succeeds with a provider-generated id; its first
   `session/prompt` makes no model call and returns one `result` with
   `sessionNotFound: true` (no `settled`), after which the host starts a fresh session.
-  Other resume failures are `-32603`. `forkSession: true` is rejected with `-32602`.
+  Other resume failures are `-32603`.
+- **Fork**: `resumeSessionId` with `forkSession: true` forks the source session through
+  the Copilot SDK's experimental `sessions.fork` RPC, resumes the copy and reports the
+  copy's id; the source conversation is unchanged. A failing fork or resume is `-32603`;
+  it never falls back to a fresh session or to the source. Needs the Copilot CLI and SDK
+  versions the provider is tested with (SDK 1.0.35, CLI 1.0.129 or newer); each fork adds
+  one `session.info` notice event to the source session's log.
 - Prompts and credentials are never logged.
 
 ## Tool permissions and protected paths
@@ -108,6 +132,15 @@ Regenerate after changing the pin (expect no diff otherwise):
 uv run python scripts/regen_contract_models.py
 git diff --exit-code src/archon_copilot/contract_models.py
 ```
+
+## First release definition of done
+
+Announce a release only when all of these hold:
+
+- [x] The SDLC workflow completes one real task on a scratch repository.
+- [x] A configured protected path read is denied and the denial is logged.
+- [x] Conformance (in-process and against the executable) and smoke are green on Windows and Linux.
+- [x] The secret scan (`scripts/scan_logs_for_secrets.py`) is clean.
 
 ## Development
 
