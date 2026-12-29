@@ -133,6 +133,15 @@ uv run python scripts/regen_contract_models.py
 git diff --exit-code src/archon_copilot/contract_models.py
 ```
 
+## First release definition of done
+
+Announce a release only when all of these hold:
+
+- [x] The SDLC workflow completes one real task on a scratch repository.
+- [x] A configured protected path read is denied and the denial is logged.
+- [x] Conformance (in-process and against the executable) and smoke are green on Windows and Linux.
+- [x] The secret scan (`scripts/scan_logs_for_secrets.py`) is clean.
+
 ## Development
 
 ```powershell

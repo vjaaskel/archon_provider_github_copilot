@@ -123,8 +123,8 @@
 
 **Independent Test**: The SDLC workflow completes a real task on a scratch repository and a protected-path denial is logged.
 
-- [ ] T027 [US5] Add a first-release definition-of-done checklist (SDLC workflow on a scratch repository completes one task; configured protected path read is denied and the denial logged; conformance and smoke green on Windows and Linux; secret scan clean) to `README.md` under a release section (FR-016, SC-006)
-- [ ] T028 [US5] Manually run `archon-ship` (or the chosen SDLC workflow) on Copilot against a scratch repository with a protected path configured; record the outcome (task completed, denial logged) in the release notes or PR
+- [X] T027 [US5] Add a first-release definition-of-done checklist (SDLC workflow on a scratch repository completes one task; configured protected path read is denied and the denial logged; conformance and smoke green on Windows and Linux; secret scan clean) to `README.md` under a release section (FR-016, SC-006)
+- [X] T028 [US5] Manually run `archon-ship` (or the chosen SDLC workflow) on Copilot against a scratch repository with a protected path configured; record the outcome (task completed, denial logged) in the release notes or PR
 
 **Checkpoint**: Release may be announced
 
@@ -132,8 +132,8 @@
 
 ## Phase 8: Polish & Cross-Cutting Concerns
 
-- [ ] T029 [P] Run `quickstart.md` steps 1–4 end to end and correct any drift in `specs/008-packaging-release/quickstart.md`
-- [ ] T030 Run `.\.venv\Scripts\prek.exe run --all-files` and fix every failure (markdownlint MD060 table rows, yamllint strict, mypy without `# type: ignore`); re-run until all hooks pass, then run `.\.venv\Scripts\python.exe -m pytest`
+- [x] T029 [P] Run `quickstart.md` steps 1–4 end to end and correct any drift in `specs/008-packaging-release/quickstart.md`
+- [X] T030 Run `.\.venv\Scripts\prek.exe run --all-files` and fix every failure (markdownlint MD060 table rows, yamllint strict, mypy without `# type: ignore`); re-run until all hooks pass, then run `.\.venv\Scripts\python.exe -m pytest`
 
 ---
 

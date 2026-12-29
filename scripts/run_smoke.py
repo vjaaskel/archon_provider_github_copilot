@@ -108,12 +108,13 @@ def run_smoke(archon: str) -> None:
             env,
         )
 
-        def find_run() -> str | None:
+        def find_run(exclude: str | None = None) -> str | None:
             runs = _json(_archon(archon, ["workflow", "runs", "--json"], env).stdout)[
                 "runs"
             ]
             for run in runs:
-                if run.get("workflow_name", run.get("workflowName")) == WORKFLOW:
+                named = run.get("workflow_name", run.get("workflowName")) == WORKFLOW
+                if named and run["id"] != exclude:
                     return str(run["id"])
             return None
 
@@ -133,14 +134,18 @@ def run_smoke(archon: str) -> None:
         time.sleep(LONG_TURN_GRACE_SECONDS)
         _archon(archon, ["workflow", "cancel", "--run", run_id, "--json"], env)
 
-        print("step 3: resume")
+        # A cancelled run cannot be resumed; restart continues from its record.
+        print("step 3: restart the cancelled run")
         _archon(
-            archon, ["workflow", "resume", "--run", run_id, "--cwd", str(repo)], env
+            archon, ["workflow", "restart", "--run", run_id, "--cwd", str(repo)], env
+        )
+        new_run_id = _wait(
+            "restarted run to be recorded", lambda: find_run(exclude=run_id), 60
         )
 
         def final_status() -> str | None:
             run = _json(
-                _archon(archon, ["workflow", "get", run_id, "--json"], env).stdout
+                _archon(archon, ["workflow", "get", new_run_id, "--json"], env).stdout
             )
             status = str(run.get("status", ""))
             return status if status in {"completed", "failed", "cancelled"} else None
